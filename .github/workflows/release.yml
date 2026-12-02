@@ -307,6 +307,12 @@ jobs:
             ```
 
             （busybox tar 不支持 --strip-components，进目录跑即可。）
+
+            若本页附带 `.apk`（CI 用 SDK 编译）：
+
+            ```sh
+            apk add --no-network --allow-untrusted ./isp-split-*.apk ./luci-app-isp-split-*.apk
+            ```
   # 收录路线图第一步：把本次 Release 的 6 个包做成标准 opkg/apk feed，
   # 推到独立分支 feed（快照语义：每次只保留本次发布的包）。
   # 不在 release job 里做：release 只负责发资产，feed 失败不应影响 Release 本身。
