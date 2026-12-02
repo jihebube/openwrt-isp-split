@@ -271,62 +271,30 @@ jobs:
           # 安装姿势都写在下面手写 body 里），自动 notes 只会把提交标题堆上去。
           generate_release_notes: false
           body: |
-            ## v0.5.0 手动补段 + geo 反哺
+            ## v0.5.1-sleep 暂缓更新
 
-            视频平台全面 PCDN 化之后，"运营商段表 + 兜底 balanced"对视频流量的覆盖率持续下降：B 站 PCDN 家宽节点的 IP 是动态家宽地址，永远不会出现在段表里，落兜底后被 balanced 摇到另一家运营商就是跨网卡顿（生产两次实证）。本版把"手工补段"做成产品级能力，并补上把缺口变成建议的反哺通道。
+            **状态声明：更新放缓。** 个人时间有限，v0.5.0 刚上生产还在观察期，待完善的事项需要整块时间认真做，而不是挤牙膏式的小补丁。本版本是轻量标记：**带一个顺手修掉的真问题（doctor 每日假警），同时把项目状态和未来计划说清楚。所有已有功能不受影响，照常可用。**
 
-            ### 手动补段（`IP_SPLIT` / `IP_LIST_DIR`）
+            ### 修复：doctor C1 的每日假警（DNS_FRAGMENT_STALE）
 
-            - `/etc/isp-split.conf` 新增 `IP_SPLIT="<CIDR>:<策略>"`（多行，写法同 `DOMAIN_SPLIT`）；可选用 `IP_LIST_DIR/<策略>.txt` 批量维护
-            - **每次 fetch / wire / apply / refresh / sync / rollback 渲染集合时都重新合并**：04:17 的定时 fetch 重建数据后手动段自动回来，不再被冲掉
-            - 手动段优先级高于段表数据：与段表数据重叠时保留手动段，其它集合让出这些地址（同一 IP 只归一个集合，规则先后不影响归属）
-            - mwan3 ipset 段的 `loadfile` 指向"已合并"的文件，重启后照样在
-            - 升级迁移：生产当前手工加的两段直接写进 `IP_SPLIT` 即可——`101.22.0.0/16:wanb_only`、`110.250.0.0/16:wanb_only`
+            旧判据拿"分线片段文件的修改时间"和"运营商数据的时间戳"比较——但分线片段的内容只依赖 DOMAIN_SPLIT/DNS_TABLE 配置，和运营商数据**无关**。后果：每天 04:17 数据自动更新后，doctor 必报一次"片段比数据旧"的假警，误导你去跑 `isp-split dns`（dnsmasq 白白重启一次，零收益）。
 
-            ### 兜底缺口建议（`isp-split suggest`，只读 + 可选 `--apply`）
+            修复：分线片段头部现在记录**配置输入的 hash**，doctor 改为对输入比对——只有 DOMAIN_SPLIT/DNS_TABLE 真的改过且片段没重写时才报警。每天假警彻底消失。
 
-            - 扫 `state/linecheck.geo.tsv` 的归属地存档 + conntrack 里"未命中任何启用集合"的目的网段（/24 聚合，同 /16 内 ≥2 个 /24 时按 /16 建议）
-            - 阈值默认 ≥1000 连接 或 ≥1MiB（`SUGGEST_MIN_CONNS` / `SUGGEST_MIN_BYTES`，或 `--min-conns` / `--min-bytes`）
-            - 只向归属地服务发**聚合后的目标 IP**（默认百度 HTTPS，沿用 linecheck 的隐私纪律），结果缓存进 `geo.tsv` 复用
-            - `--apply` 写入 `IP_SPLIT`（等价手工编辑配置）：写前展示改动，交互确认；非交互必须 `--assume-yes`
-            - **不是自动任务**：只能手动跑或 LuCI 点按钮，绝不进 cron
+            ### 未来更新计划（按这个方向走，顺序即优先级）
 
-            ### 端口钉线顺序修复
+            1. **应用识别**——iKuai 有应用层 DPI 特征库（认得出"这是微信/这是游戏"然后按应用分流），本插件只做运营商 IP 段归属，**按应用分流是真实差距**。轻量替代路线（TLS SNI 域名分流）在评估中。差距的根因：应用特征库需要持续维护，单人开源项目养不起完整 DPI 库，这条说实话。
+            2. **运营商测速分流**——probe 已有雏形（分线实测出口速度），下一步把实测结果反馈进策略选择，让"哪条线快走哪条"从手动变成自动。
+            3. **mihomo 兼容**——与 OpenClash/mihomo 的命名代理联动路径。
+            4. **IPv6 支持**——当前明确未覆盖，先披露后实现。
 
-            - `mwan3_rules` 是 first-match：集合规则原本排在用户的端口钉线规则（B 站 PCDN 回退 8082 / edge 4483）之前，那条规则对集合内目标永远不命中
-            - `wire` 现在把命中 `ISP_PIN_PORTS`（默认 `4483 8082`）的用户规则提到集合规则之前，其余顺序不动；`verify` 增加顺序断言
+            ### 更新放缓原因
 
-            ### LuCI
+            上面说了一半，另一半：0.5.0 的 PCDN 补段机制（IP_SPLIT + suggest）刚上生产，还在观察期；这些机制在真实环境的表现会决定下一步的优先级。**已有功能全部可用**，Kwrt 源、GitHub Release、feed 分支照常。
 
-            - 配置页新增「手动补段」区块（提示"fetch 后自动合并"）
-            - 状态页兜底卡：占比 >30% 时显示一行提示，指向 `isp-split suggest`（只提示，不自动跑）
+            ### 交流群
 
-            ### doctor
-
-            - C1 新增 `ip_split_configured` / `ip_split_segments` 事实；有手动段时不再判"无需片段"，改判 `DNS_FRAGMENT_IP_SPLIT_ONLY`（仍是 ok，不新增误报）
-            - 其余为 v0.4.x 的体检能力（首次安装仍按下面的安装段操作）：
-
-            ### bootstrap（净机骨架，默认灰度）
-
-            - `isp-split bootstrap` 只读发现 network 里的 WAN，补出 mwan3 的 interface/member/policy；默认 dry-run，`--apply` 才写
-            - 只补缺失：已存在的段（无论 enabled 0/1、无论是不是本项目建的）一律跳过并报告，绝不覆盖、不改名
-            - 写入走私有 confdir + 解析校验 + rename 原子替换；任何一步失败，正式配置一个字节都不改
-            - 不自动 init / wire / reload mwan3，结束后打印下一步——是否生效由用户显式决定（灰度）
-            - `bootstrap --rollback` 与 `uninstall` 只删带 `isp_split=1` 标记的段；仍被其它策略/成员引用的段保留并告警
-
-            ### doctor（环境体检）
-
-            - `isp-split doctor [--json]`：六项兼容矩阵（53 端口归属 / TUN 劫持 / 标记位段 / offload 口径 / 第三方 mark 写者 / 共存白名单）+ 主机前提
-            - 只读、零业务流量、不写系统配置；探针缺失如实降级为 unknown，不冒充"没问题"
-            - `tools/router-preflight.sh` 与 doctor 共用同一份判据实现（`usr/lib/isp-split/doctor.sh`），不再各写一套
-            - 退出码：0 可继续 / 1 有保留 / 2 有东西会静默失效；`--profile=page` 给页面快照
-
-            ### LuCI 首启向导与环境横幅（新页面「引导」）
-
-            - 四步状态机：**自检**（doctor 六项矩阵可视化，有 fail 停步给建议）→ **体检**（线路体检快照/一键探测）→ **绑定**（bootstrap dry-run 预览→应用，改 mwan3 前弹框确认）→ **生效**（默认灰度：预演后「启用」；直接同步需勾选"我知道会短暂断流 1-3 秒"）
-            - 完成后菜单入口保留，改名「重新引导」——加线路、重配随时再来
-            - overview 顶部新增**环境横幅**：doctor 结果 10 分钟缓存展示——fail 红条不可关闭、warn 橙色可折叠、全绿一行
-            - 安全：向导按钮只允许调用白名单子命令，rpcd ACL 同步收紧，渲染不拼接任何外部字段
+            QQ 群 **850358416**——使用问题/经验交流欢迎进群；bug 类尽量 GitHub issue 留档。
 
             ### 安装
 
@@ -335,44 +303,10 @@ jobs:
             ```sh
             wget -O /tmp/isp.tgz <本页 isp-split-*.tar.gz 的地址>
             mkdir -p /tmp/isp && tar -xzf /tmp/isp.tgz -C /tmp/isp
-            sh /tmp/isp/isp-split-0.5.0/scripts/install.sh --all
+            sh /tmp/isp/isp-split-0.5.1/scripts/install.sh --all
             ```
 
             （busybox tar 不支持 --strip-components，进目录跑即可。）
-
-            若本页附带 `.apk`（CI 用 SDK 编译）：
-
-            ```sh
-            apk add --no-network --allow-untrusted ./isp-split-*.apk ./luci-app-isp-split-*.apk
-            ```
-
-            **OpenWrt 24.10 及以下（opkg 系）**：
-
-            ```sh
-            opkg install isp-split_*_all.ipk luci-app-isp-split_*_all.ipk
-            ```
-
-            opkg 用户务必重下本页 ipk（0.2.3 起容器格式已对齐官方）。LuCI 更新后浏览器强刷一次。
-
-            ### v0.3.2 回顾：扫雷更新
-
-            上一个版本是一次全库安全审计 + 全量 bug 回归的产物：审计 16 条发现全部闭环（其中高危 0 条），回归断言从 251 涨到 281 项。
-
-            ### 安全加固（全库审计 audit v2）
-
-            - 源数据下载体积闸门前置：流式截断 + 暂存 tmpfs + 磁盘空间预检，"先落盘 20MiB 再拒收"的旧路径作废
-            - init / dns / install / uninstall 四个写命令纳入全局操作锁，与定时同步彻底互斥
-            - `conf set` 的换行盲区堵死：UA / ACCEPT 等字段不再可能把注入头带进探测请求
-            - 回显源、探测 URL、DNS 目录、集合名、策略名全部补齐读取侧校验；export / teardown 加路径守卫（`ISP_SPLIT_BASE=/etc` 之类的危险指向会被直接拒绝）
-            - 状态与缓存目录收紧 700/600；ip-api 降级链路改为仅 HTTPS
-            - LuCI 渲染层经全链审计确认无注入面（文本节点语义），并新增回归断言防止未来改坏
-
-            ### 体检修正（来自生产实测反馈）
-
-            - 出口回显源换为境内服务（ip.3322.net / myip.ipip.net / ddns.oray.com），"出口 IP 未取到"不再是境外源不可达造成的冤案
-            - 回显逐源记录 HTTP 码与错误，页面能区分"回显源不可达"与"真的没出网"
-            - DNS 段按线路实测（从 DNS_TABLE 取对应运营商 DNS），不再测到本机 dnsmasq 热缓存；亚毫秒显示 `<1ms`，未测显示 `—`，两者不再混淆
-
   # 收录路线图第一步：把本次 Release 的 6 个包做成标准 opkg/apk feed，
   # 推到独立分支 feed（快照语义：每次只保留本次发布的包）。
   # 不在 release job 里做：release 只负责发资产，feed 失败不应影响 Release 本身。

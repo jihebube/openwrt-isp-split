@@ -11,6 +11,28 @@
 
 ## 特性
 
+## Status: v0.5.1sleep (maintenance pause)
+
+Update pace is intentionally slowed: maintainer time is limited, v0.5.0 just
+shipped with an observation window open, and the remaining work deserves
+proper attention instead of patch-sized increments. All existing features
+remain fully supported; the QQ group (850358416) is the active discussion
+channel.
+
+**Known gap vs iKuai:** iKuai ships an application-layer DPI signature library
+(recognize "this is WeChat / this is game traffic" and route per app). This
+plugin does **carrier-level IP classification only** — per-application routing
+is a real gap and is stated honestly. Closing it needs a maintained signature
+library, which is not sustainable for a single-maintainer project.
+
+## Roadmap (unordered, no promises)
+
+- Application recognition (see gap above)
+- Carrier speed-test based routing (probe-driven policy selection)
+- mihomo compatibility (named-proxy integration path)
+- IPv6 support
+
+
 - **运营商网段自动维护**：默认拉取并互斥化 4 类主流运营商（电信 / 联通 / 移动 / 教育网），写入 mwan3 的 nftables 集合；`ISP_TABLE` 里另有 6 类可按数据源开启
 - **双源校验（0.2.1 默认开启）**：`gaoyifan/china-operator-ip`（MIT）出数据，`ispip.clang.cn` 只跑日 diff；Jaccard < 90% 时**拒绝更新并留档差异段**，校验源连续失效 3 天升级为拒绝更新，主源失效立即冻结旧数据
 - **原子更新不断流**：单次 `nft -f` 事务完成集合替换，不重启 mwan3、不重建规则链

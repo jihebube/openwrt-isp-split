@@ -6502,6 +6502,11 @@ if [ "${FAKE_DNSMASQ_COMM:-0}" = "1" ]; then
 	/proc/*/comm) printf 'dnsmasq\n'; exit 0 ;;
 	esac
 fi
+if [ "${FAKE_DNSMASQ_CMDLINE:-0}" = "1" ]; then
+	case "$1" in
+	/proc/*/cmdline) printf 'dnsmasq --conf-dir=%s' "${FAKE_CONFDIR:-/tmp/dnsmasq.d}"; exit 0 ;;
+	esac
+fi
 exec /bin/cat "$@"
 D30_CAT
 cat > "$D30/bin/pidof" <<'D30_PIDOF'
@@ -6667,6 +6672,71 @@ d30_case "30.2b C1 只有手动补段（IP_SPLIT）-> ok / DNS_FRAGMENT_IP_SPLIT
 d30_case "30.3 C1 dnsmasq 在跑但片段不在加载目录 -> conflict / DNS_FRAGMENT_ORPHAN" conflict DNS_FRAGMENT_ORPHAN d30_c1_conflict_orphan
 d30_case "30.4 C1 第三方程序持有 :53（bind 模式）-> conflict / DNS_BYPASS_DEAD" conflict DNS_BYPASS_DEAD d30_c1_conflict_third
 d30_case "30.5 C1 同一机器改 mark 模式 -> warn / DNS_BYPASS_PARTIAL（nft 侧仍生效）" warn DNS_BYPASS_PARTIAL d30_c1_warn_mark
+
+# fix43 B1：stale 判据改为对片段头部 "# inputs: <hash>" 与当前配置输入比对
+# （旧判据拿片段 mtime 与 $DATA/.stamp 比，每日 refresh 后必报一次假警）。
+d30_c1_stale_match() {
+	d30_ctx
+	FAKE_DNSMASQ_COMM=1
+	DOC_P12_DONE=1
+	DOC_P12_LOADED=999999
+	DOC_P12_LOADED_N=1
+	export FAKE_DNSMASQ_COMM FAKE_PIDOF_PID
+	DOMAIN_SPLIT="
+bilivideo.com:wanb_only
+"
+	export DOMAIN_SPLIT
+	H=$(printf '%s' "${DOMAIN_SPLIT:-}|${DNS_TABLE:-}" | cksum 2>/dev/null | awk '{print $1}')
+	DOC_P1_TSV="udp	/proc/net/udp	00000000:0035	07	4242"
+	DOC_P2_MAP="/proc/999999/fd:
+7 -> socket:[4242]"
+	mkdir -p "$D30/dnsmasq.d"
+	printf '# 本文件由 isp-split 生成\n# inputs: %s\nserver=/bilivideo.com/202.99.166.4\n' "$H" > "$D30/dnsmasq.d/isp-split.conf"
+	doc_check_dns53
+	printf 'V=%s\nC=%s\n' "$DOC_C1_VERDICT" "$(d30_codes "$DOC_C1_FIND")"
+}
+d30_c1_stale_mismatch() {
+	d30_ctx
+	FAKE_DNSMASQ_COMM=1
+	DOC_P12_DONE=1
+	DOC_P12_LOADED=999999
+	DOC_P12_LOADED_N=1
+	export FAKE_DNSMASQ_COMM FAKE_PIDOF_PID
+	DOMAIN_SPLIT="
+bilivideo.com:wanb_only
+newsite.com:wanb_only
+"
+	export DOMAIN_SPLIT
+	DOC_P1_TSV="udp	/proc/net/udp	00000000:0035	07	4242"
+	DOC_P2_MAP="/proc/999999/fd:
+7 -> socket:[4242]"
+	mkdir -p "$D30/dnsmasq.d"
+	printf '# 本文件由 isp-split 生成\n# inputs: 1234567890\nserver=/bilivideo.com/202.99.166.4\n' > "$D30/dnsmasq.d/isp-split.conf"
+	doc_check_dns53
+	printf 'V=%s\nC=%s\n' "$DOC_C1_VERDICT" "$(d30_codes "$DOC_C1_FIND")"
+}
+d30_c1_stale_legacy() {
+	d30_ctx
+	FAKE_DNSMASQ_COMM=1
+	DOC_P12_DONE=1
+	DOC_P12_LOADED=999999
+	DOC_P12_LOADED_N=1
+	export FAKE_DNSMASQ_COMM FAKE_PIDOF_PID
+	DOMAIN_SPLIT="
+bilivideo.com:wanb_only
+"
+	export DOMAIN_SPLIT
+	DOC_P1_TSV="udp	/proc/net/udp	00000000:0035	07	4242"
+	DOC_P2_MAP="/proc/999999/fd:
+7 -> socket:[4242]"
+	mkdir -p "$D30/dnsmasq.d"
+	printf '# 本文件由 isp-split 生成\nserver=/bilivideo.com/202.99.166.4\n' > "$D30/dnsmasq.d/isp-split.conf"
+	doc_check_dns53
+	printf 'V=%s\nC=%s\n' "$DOC_C1_VERDICT" "$(d30_codes "$DOC_C1_FIND")"
+}
+d30_case "30.5a stale 新式片段且配置未变 -> 不报 DNS_FRAGMENT_STALE（fix43 B1）" ok - d30_c1_stale_match
+d30_case "30.5b stale 新式片段但配置已改 -> warn / DNS_FRAGMENT_STALE" warn DNS_FRAGMENT_STALE d30_c1_stale_mismatch
+d30_case "30.5c stale 旧式片段（无 inputs 行）-> 不报（判据跳过）" ok - d30_c1_stale_legacy
 
 # ---------------- C2：TUN 劫持 ----------------
 d30_c2_ok() {
