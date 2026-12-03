@@ -11,41 +11,6 @@
 
 ## 特性
 
-## Status: v0.5.1sleep (maintenance pause)
-
-Update pace is intentionally slowed: maintainer time is limited, v0.5.0 just
-shipped with an observation window open, and the remaining work deserves
-proper attention instead of patch-sized increments. All existing features
-remain fully supported; the QQ group (850358416) is the active discussion
-channel.
-
-**Known gap vs iKuai:** iKuai ships an application-layer DPI signature library
-(recognize "this is WeChat / this is game traffic" and route per app). This
-plugin does **carrier-level IP classification only** — per-application routing
-is a real gap and is stated honestly. Closing it needs a maintained signature
-library, which is not sustainable for a single-maintainer project.
-
-## Roadmap (unordered, no promises)
-
-- Application recognition (see gap above)
-- Carrier speed-test based routing (probe-driven policy selection)
-- mihomo compatibility (named-proxy integration path)
-- IPv6 support
-
-
-- **运营商网段自动维护**：默认拉取并互斥化 4 类主流运营商（电信 / 联通 / 移动 / 教育网），写入 mwan3 的 nftables 集合；`ISP_TABLE` 里另有 6 类可按数据源开启
-- **双源校验（0.2.1 默认开启）**：`gaoyifan/china-operator-ip`（MIT）出数据，`ispip.clang.cn` 只跑日 diff；Jaccard < 90% 时**拒绝更新并留档差异段**，校验源连续失效 3 天升级为拒绝更新，主源失效立即冻结旧数据
-- **原子更新不断流**：单次 `nft -f` 事务完成集合替换，不重启 mwan3、不重建规则链
-- **多线路 DNS**：域名按线路绑定 DNS 出接口，让 CDN 返回本运营商节点（bind / mark 两种模式）
-- **手动补段（0.5.0）**：`IP_SPLIT="<CIDR>:<策略>"` 把运营商段表覆盖不到的网段（典型：B 站 PCDN 家宽节点）钉到指定线路；**每次 fetch/wire/apply/rollback 渲染时自动重新合并**，每日定时 fetch 重建数据后不会再丢；手动段优先于段表数据。缺口由 `isp-split suggest` 从 conntrack + 归属地存档里算出来（只读，可选 `--apply` 写入；绝不进 cron）
-- **与代理共存**：只处理直连流量，OpenClash / sing-box 的代理流量不受影响（代理先打标，`mark & 0x3f00 == 0` 判断天然互斥）
-<!-- lc:begin -->
-- **线路体检**：`isp-split linecheck` 逐条 WAN 检查公网/CGNAT/私网、出口 IP、同运营商目标四段延迟（DNS/TCP/TLS/首字节）、双 STUN NAT 五态、IP 归属地，给出可解释评分与一句话建议；结果缓存 60s，只读探测，不改 mwan3/nft 规则。LuCI 页面只读缓存快照、点按钮才起后台探测（`--background`），网络再差也不会白屏
-<!-- lc:end -->
-- **首启向导**：LuCI「引导」页四步闭环（环境自检 `doctor` → 体检（可选）→ 绑定 mwan3 骨架 `bootstrap` → 生效 `plan`/`wire`+`apply`/`sync`），进度写 `state/wizard.json`、完成后入口变「重新引导」；危险动作（写 mwan3、reload mwan3、sync、撤销）一律二次确认，失败留在本步并展开命令与输出，「撤销本次引导」先列将删除的段清单再执行 `bootstrap --rollback`
-- **LuCI 界面**：卡片式状态页（运营商命中卡片 / 双线健康 / 兜底流量 / 数据源健康度 / 下次 cron；顶部一条 `doctor` 环境横幅，fail 红且不可关、warn 可折叠、全绿一行）+ 表单化配置页（上下移动排序、行内校验、保存前预检、测线按钮、只读数据源区块），深浅色与移动端自适应
-- **安全设计**：三级只读预检、stage 灰度、改动前自动备份、卸载自动还原 mwan3 与 DNS 配置；配置写入前后双向校验，非法值不落盘
-
 ## 环境要求
 
 - OpenWrt 23.05+（firewall4 / 纯 nftables）；25.12（x86_64）完整验证，其余平台见下表
@@ -579,6 +544,14 @@ yfgao 只有 `chinanet/unicom/cmcc/cernet` 四类；`ISP_TABLE` 里的
 - [ ] LuCI 内集成 `probe` 分线测速与自动纠偏
 - [ ] 多格式域名清单导出（smartdns / AdGuard Home）
 
+
+**当前状态（v0.5.1-sleep）**：更新节奏有意放缓——个人时间有限，0.5.0 刚上生产还在观察期，
+上面的待办项值得整块时间认真做，而不是挤牙膏式的小补丁。已有功能全部可用，
+交流群：QQ 群 850358416（使用问题/经验交流，bug 类尽量 GitHub issue 留档）。
+
+**与 iKuai（爱快）的差距**：iKuai 有应用层 DPI 特征库（能识别"这是微信/这是游戏"并按应用分流），
+本插件只做运营商 IP 段归属——按应用分流是真实差距，如实告知。差距的根因：应用特征库需要持续维护，
+单人开源项目不可持续；轻量替代（TLS SNI 域名分流）在评估中。
 ## 反馈与适配
 
 - 平台兼容问题（ARM/MIPS、非 Kwrt 固件）请开 issue 并附：`sh tools/router-preflight.sh` 输出、`nft --version`、内存大小
