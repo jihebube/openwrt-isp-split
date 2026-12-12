@@ -1,0 +1,70 @@
+Package: isp-split
+Version: 0.6.0-1
+Depends: nftables, curl, socat
+Source: https://github.com/jihebube/openwrt-isp-split
+SourceName: isp-split
+License: MIT
+Section: net
+Architecture: all
+Installed-Size: 620
+Filename: ipk/isp-split_0.6.0-1_all.ipk
+Size: 192903
+SHA256sum: 15509e713a933525ef58ff86ecce049fbba2c015aee4ceb0800a5c979ad80e0b
+Description: ISP-aware policy routing for mwan3 (nftables native)
+
+Package: isp-split
+Version: 0.6.0-r1
+Depends: libc, nftables, curl, socat
+Source: feeds/base/isp-split
+SourceName: isp-split
+License: MIT
+LicenseFiles: LICENSE
+Section: net
+SourceDateEpoch: 1760891865
+Maintainer: jihebube <jihebube@users.noreply.github.com>
+Architecture: all
+Installed-Size: 583680
+Filename: ipk/isp-split_0.6.0-r1_all.ipk
+Size: 193770
+SHA256sum: 85a13dc244bdce548018700056c79c12a0418ec0d76dd002b4e575b664a0720b
+Description:  Route traffic by the ISP that owns the destination address.
+ Builds mutually exclusive nftables sets from daily-updated
+ Chinese ISP CIDR data and wires them into mwan3-nft rules.
+ 
+ REQUIRES the nftables port of mwan3 (>= 3.6.0):
+ - Kwrt:  apk add mwan3-nft        (软件源里自带)
+ - 上游:  用 https://github.com/dl12345/mwan3 替换官方 feed 的
+ iptables 版 mwan3 (2.12.5)，或从 Release 下载
+
+Package: luci-app-isp-split
+Version: 0.6.0-1
+Depends: isp-split, luci-base
+Source: https://github.com/jihebube/openwrt-isp-split
+SourceName: luci-app-isp-split
+License: MIT
+Section: luci
+Architecture: all
+Installed-Size: 288
+Filename: ipk/luci-app-isp-split_0.6.0-1_all.ipk
+Size: 88346
+SHA256sum: 63187e9d5d7cd82c9a6719b83bbece03944f78b33ca48801d065fe06969c5e2f
+Description: LuCI page for isp-split
+
+Package: luci-app-isp-split
+Version: 0.6.0-r1
+Depends: libc, isp-split, luci-base
+Source: feeds/base/luci-app-isp-split
+SourceName: luci-app-isp-split
+License: MIT
+LicenseFiles: LICENSE
+Section: luci
+SourceDateEpoch: 1760891865
+Architecture: all
+Installed-Size: 235520
+Filename: ipk/luci-app-isp-split_0.6.0-r1_all.ipk
+Size: 87786
+SHA256sum: d4f7f9e351365a40300030ee055e6a73f73be8a58f7121930bfdf04fbba8c38f
+Description:  LuCI page for isp-split: shows per-ISP element counts and hit
+ counters, and offers one-click sync, data refresh, and config
+ editing (wire/apply/dns).
+
