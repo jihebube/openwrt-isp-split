@@ -2711,19 +2711,51 @@ B25=$TMP/b25
 mkdir -p "$B25/bin" "$B25/tmp"
 cat > "$B25/bin/uci" <<'FAKE_UCI_B25'
 #!/bin/sh
-S=${FAKE_UCI_STATE:?}
-# AUDIT-FIX-B8：init 现在用 `uci -t <私有暂存区>` 做事务隔离，假 uci 也要认这个
-# 开关（假 uci 的"暂存区"就是它自己的状态目录，-t/-c 只是被跳过）。选项可能以
-# 任意顺序出现在命令前，所以循环剥掉而不是只认一次。
-while :; do
+S0=${FAKE_UCI_STATE:?}
+# AUDIT-FIX2-R1-2/R3-3：新产品代码把包名改成 mwan3_txn_<pid>，并且
+# `uci -c <私有 confdir> -t <私有 delta>` 一起用。替身必须按真实调用形态
+# 认 -c/-t（旧替身直接丢弃，测试证明不了隔离），并把临时包名翻译回 mwan3。
+# 隔离模式（有 -c）完全不读全局 delta；非隔离模式才把 $S0/delta 叠加到读
+# 路径上，用来证明事务内不会混入管理员的待提交改动。
+CONFDIR=""
+DELTA=""
+while [ $# -gt 0 ]; do
 	case "${1:-}" in
 	-q) shift ;;
-	-c | -t) shift 2 ;;
+	-c)
+		[ $# -ge 2 ] || exit 1
+		CONFDIR=$2
+		shift 2
+		;;
+	-t)
+		[ $# -ge 2 ] || exit 1
+		DELTA=$2
+		shift 2
+		;;
 	*) break ;;
 	esac
 done
+ISOLATED=0
+[ -n "$CONFDIR" ] && ISOLATED=1
+S=$S0
+_norm() {
+	case "${1:-}" in
+	mwan3_txn_*.*) printf 'mwan3.%s' "${1#mwan3_txn_*.}" ;;
+	mwan3_txn_*) printf 'mwan3' ;;
+	*) printf '%s' "${1:-}" ;;
+	esac
+}
+_i=0
+_n=$#
+while [ "$_i" -lt "$_n" ]; do
+	_a=$1
+	shift
+	set -- "$@" "$(_norm "$_a")"
+	_i=$((_i + 1))
+done
 cmd=$1
 shift
+printf '%s|%s %s\n' "${CONFDIR:-global}" "$cmd" "$*" >>"$S/uci.log" 2>/dev/null || true
 split_path() {
 	P=$1
 	CFG=${P%%.*}
@@ -2731,6 +2763,15 @@ split_path() {
 	SEC=${REST%%.*}
 	OPT=""
 	[ "$REST" != "$SEC" ] && OPT=${REST#*.}
+}
+# 非隔离读路径：全局 delta 覆盖同段 option（模拟 /tmp/.uci 的待提交改动）。
+_delta_get() {
+	[ "$ISOLATED" = "0" ] || return 1
+	[ -f "$S/delta" ] || return 1
+	awk -F= -v p="mwan3.$1.$2" '
+		$1 == p { v = $0; sub(/^[^=]*=/, "", v); got = 1 }
+		END { if (got) { print v; exit 0 } exit 1 }
+	' "$S/delta"
 }
 case "$cmd" in
 show)
@@ -2744,6 +2785,9 @@ get)
 		if [ -z "$OPT" ]; then
 			grep -q "^mwan3\.$SEC=" "$S/show" 2>/dev/null || exit 1
 			sed -n "s/^mwan3\.$SEC=//p" "$S/show" | head -1
+			exit 0
+		fi
+		if _delta_get "$SEC" "$OPT"; then
 			exit 0
 		fi
 		[ -f "$S/data/$SEC.$OPT" ] || exit 1
@@ -2795,11 +2839,11 @@ delete)
 	exit 0
 	;;
 commit)
-	echo commit >> "$S/commit.log"
+	printf 'commit %s\n' "${CONFDIR:-global}" >> "$S/commit.log"
 	exit 0
 	;;
 revert)
-	echo revert >> "$S/revert.log"
+	printf 'revert %s\n' "${CONFDIR:-global}" >> "$S/revert.log"
 	exit 0
 	;;
 esac
@@ -2892,6 +2936,9 @@ b25_reset() { # <state> [with-disabled-defaults]
 	mkdir -p "$1/data" "$1/net"
 	: > "$1/show"
 	: > "$1/commit.log"
+	: > "$1/revert.log"
+	: > "$1/uci.log"
+	: > "$1/delta"
 	b25_iface "$1" wan1 1 static wan1
 	b25_iface "$1" wan2 1 pppoe eth2
 	if [ "${2:-}" = "defaults" ]; then
@@ -3248,7 +3295,7 @@ _b29_rc=$?
 if [ "$_b29_rc" -ne 0 ] &&
    grep -q '规则注入失败' "$F29/wire-anchor-fail.log" &&
    cmp -s "$B25/mwan3" "$FIX/mwan3" &&
-   [ ! -s "$B25/s9/commit.log" ]; then
+   ! grep -q '^commit global$' "$B25/s9/commit.log"; then
 	ok "18.3 splice 校验失败时没有提前 commit、正式配置未被改动（SEC S8）"
 else
 	ng "18.3 commit 早于内容校验或失败时已改写配置（rc=$_b29_rc）"
@@ -7701,10 +7748,10 @@ grep -q '_op_lock_acquire' "$E32/boot.fn" || s32_bad="$s32_bad bootstrap未持�
 grep -q '_op_lock_release' "$E32/boot.fn" || s32_bad="$s32_bad bootstrap未释放锁"
 grep -q '_op_lock' "$E32/doc.fn" && s32_bad="$s32_bad doctor误持锁"
 grep -q 'doc_main' "$E32/doc.fn" || s32_bad="$s32_bad doctor未调doc_main"
-# 32.3 写入只进私有 confdir + rename 原子替换（不碰全局暂存区）
+# 32.3 写入只进私有 UCI 事务（临时包名 + 私有 confdir/delta）+ rename 原子替换
 s32_range '^_bt_apply() {' '^# 列出全部 isp_split=1' >"$E32/apply.fn"
-grep -Fq 'uci -c "$_bt_tmp"' "$E32/apply.fn" || s32_bad="$s32_bad 未用私有confdir"
-grep -q '_mwan3_atomic_install' "$E32/apply.fn" || s32_bad="$s32_bad 未原子替换"
+grep -Fq '_uci_txn_begin mwan3' "$E32/apply.fn" || s32_bad="$s32_bad 未建私有UCI事务"
+grep -Fq '_uci_txn_install' "$E32/apply.fn" || s32_bad="$s32_bad 未原子替换"
 grep -q 'uci -q set "mwan3' "$E32/apply.fn" && s32_bad="$s32_bad 直接写全局暂存区"
 grep -q 'uci -q revert mwan3' "$E32/apply.fn" && s32_bad="$s32_bad 失败走全局revert"
 if [ -z "$s32_bad" ]; then

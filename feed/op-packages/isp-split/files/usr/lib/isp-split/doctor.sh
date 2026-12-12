@@ -72,43 +72,102 @@ _doc_jbool() { [ "${1:-0}" = "1" ] && printf 'true' || printf 'false'; }
 # AUDIT-FIX-C10: 求值前必须全串校验。旧写法只查 0x 前缀就丢给 $(( ))，nft 输出
 #   带尾随字符（`0x100,`）时会在 set -u 下崩掉 rc=2，更糟的是 `$(( a=1 ))` 这类
 #   表达式能直接改写调用方的变量。现在只放行 0x[0-9a-fA-F]+ 和 [0-9]+。
+# AUDIT-FIX2-R2-A5a: 十进制前导零必须先规范化。旧实现把 "010" 直接丢给
+# $(( ))，dash/BusyBox ash 按八进制算成 8；"08" 则直接算术错误。范围检查
+# 只放行 0..0xffffffff（32 位掩码），超界按非法处理而不是溢出后继续算。
+_doc_dec_norm() { # <digits> -> stdout 规范十进制；非法/超界返回 1
+	_ddn=$1
+	case "${_ddn:-}" in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	while [ "${_ddn#0}" != "$_ddn" ] && [ -n "$_ddn" ]; do
+		_ddn=${_ddn#0}
+	done
+	[ -n "$_ddn" ] || _ddn=0
+	if [ "${#_ddn}" -gt 10 ]; then
+		return 1
+	fi
+	if [ "${#_ddn}" -eq 10 ]; then
+		awk -v n="$_ddn" 'BEGIN { exit !(n <= 4294967295) }' || return 1
+	fi
+	printf '%s' "$_ddn"
+}
+
 _doc_hex() {
+	DOC_HEX_BAD=0
 	case "${1:-}" in
 	0x* | 0X*)
-		case "${1#??}" in
-		'' | *[!0-9a-fA-F]*)
+		_hexv=${1#??}
+		case "$_hexv" in
+		'' | *[!0-9a-fA-F]* | ?????????*)
+			DOC_HEX_BAD=1
 			printf '0'
 			return 0
 			;;
 		esac
+		printf '%d' "$(( 0x$_hexv ))" 2>/dev/null || {
+			DOC_HEX_BAD=1
+			printf '0'
+		}
+		return 0
 		;;
+	esac
+	case "${1:-}" in
 	'' | *[!0-9]*)
+		DOC_HEX_BAD=1
 		printf '0'
 		return 0
 		;;
 	esac
-	printf '%d' "$(( $1 ))" 2>/dev/null || printf '0'
+	_decv=$(_doc_dec_norm "$1") || {
+		DOC_HEX_BAD=1
+		printf '0'
+		return 0
+	}
+	printf '%d' "$(( _decv ))" 2>/dev/null || {
+		DOC_HEX_BAD=1
+		printf '0'
+	}
 }
 
 # 同上，但结果放全局 HEX：循环里用它可以完全避免 fork（x86 VM 上 148 个写者
 # 从 4.2s 降到 <1s）。用法：_doc_hx "$v"; _owned=$(( HEX & _M ))。
 # 校验规则与 _doc_hex 完全一致（AUDIT-FIX-A5 / AUDIT-FIX-C10）。
 _doc_hx() {
+	DOC_HEX_BAD=0
 	case "${1:-}" in
 	0x* | 0X*)
-		case "${1#??}" in
-		'' | *[!0-9a-fA-F]*)
+		_hexv=${1#??}
+		case "$_hexv" in
+		'' | *[!0-9a-fA-F]* | ?????????*)
+			DOC_HEX_BAD=1
 			HEX=0
 			return 0
 			;;
 		esac
+		HEX=$(( 0x$_hexv )) 2>/dev/null || {
+			DOC_HEX_BAD=1
+			HEX=0
+		}
+		return 0
 		;;
+	esac
+	case "${1:-}" in
 	'' | *[!0-9]*)
+		DOC_HEX_BAD=1
 		HEX=0
 		return 0
 		;;
 	esac
-	HEX=$(( $1 )) 2>/dev/null || HEX=0
+	_decv=$(_doc_dec_norm "$1") || {
+		DOC_HEX_BAD=1
+		HEX=0
+		return 0
+	}
+	HEX=$(( _decv )) 2>/dev/null || {
+		DOC_HEX_BAD=1
+		HEX=0
+	}
 }
 
 # 十进制 -> 0x 小写字符串（用于 JSON 里的掩码/值展示）
@@ -333,7 +392,14 @@ doc_p11_mask() {
 		;;
 	esac
 	[ -n "$DOC_MMX_MASK" ] || DOC_MMX_MASK=$DOC_MASK_DEFAULT
-	DOC_MMX_MASK_DEC=$(_doc_hex "$DOC_MMX_MASK")
+	_doc_hx "$DOC_MMX_MASK"
+	DOC_MMX_MASK_DEC=$HEX
+	if [ "${DOC_HEX_BAD:-0}" = "1" ]; then
+		# AUDIT-FIX2-R2-A5a: 非法/超界掩码不能静默按 0 继续做位段判断；
+		# 在 host.mwan3.mmx_mask_source 里显式标明诊断不可用。
+		DOC_MMX_MASK_DEC=0
+		DOC_MMX_SOURCE="invalid（mmx_mask 不是 0..0xffffffff 的 32 位值，位段诊断不可用）"
+	fi
 	_doc_probe P11 0
 }
 

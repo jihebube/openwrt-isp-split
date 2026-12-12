@@ -16,6 +16,12 @@
 # 注意：awk 函数里除第一个参数外多写的形参才是局部变量，这里用显式形参
 #       （i/j/k/s/e 都是全局的，只用一次，不影响正确性）。
 
+# AUDIT-FIX2-R3-5: 零填充区间在 BusyBox awk 上会被当八进制（"010"+0 == 8）。
+function num(s) {
+	sub(/^0+/, "", s)
+	return s + 0
+}
+
 BEGIN {
 	nv = 0
 	while ((getline line < vf) > 0) {
@@ -23,8 +29,8 @@ BEGIN {
 		split(line, a, " ")
 		if (a[1] == "" || a[2] == "") continue
 		nv++
-		vs[nv] = a[1] + 0
-		ve[nv] = a[2] + 0
+		vs[nv] = num(a[1])
+		ve[nv] = num(a[2])
 	}
 	close(vf)
 	np = 0
@@ -33,8 +39,8 @@ BEGIN {
 {
 	if ($1 == "" || $2 == "") next
 	np++
-	ps[np] = $1 + 0
-	pe[np] = $2 + 0
+	ps[np] = num($1)
+	pe[np] = num($2)
 }
 
 END {

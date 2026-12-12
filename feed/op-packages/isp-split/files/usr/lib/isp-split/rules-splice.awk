@@ -21,28 +21,97 @@
 #
 # 注意：awk 函数除首参外多写的形参才是局部变量，务必写全，否则污染全局。
 
+# AUDIT-FIX2-R2-10: 只在引号外识别注释，并逐行解析 option/list 的“名字 + 完整值”。
+# 旧实现把整行文本拼起来后任意位置找 isp_split 标记，合法值
+# `option note "option isp_split '1'"` 也会被当成所有权标记，进而删掉用户规则。
+function strip_comment(s,	i, n, c, q, esc, out) {
+	n = length(s); q = ""; esc = 0; out = ""
+	for (i = 1; i <= n; i++) {
+		c = substr(s, i, 1)
+		if (q == "\"") {
+			out = out c
+			if (esc) { esc = 0; continue }
+			if (c == "\\") { esc = 1; continue }
+			if (c == "\"") q = ""
+			continue
+		}
+		if (q == "\047") {
+			out = out c
+			if (c == "\047") q = ""
+			continue
+		}
+		if (c == "\"" || c == "\047") { q = c; out = out c; continue }
+		if (c == "#") break
+		out = out c
+	}
+	return out
+}
+
+# 解析一行 option/list：OPT_TYPE / OPT_NAME / OPT_VAL。成功返回 1。
+function parse_opt(s,	t, n, p, rest, i, c, q, esc, val, qa, closed) {
+	t = strip_comment(s)
+	sub(/\r$/, "", t)
+	sub(/^[ \t]+/, "", t)
+	if (t !~ /^(option|list)[ \t]/) return 0
+	n = split(t, p, /[ \t]+/)
+	if (n < 2) return 0
+	OPT_TYPE = p[1]
+	OPT_NAME = p[2]
+	rest = substr(t, index(t, p[2]) + length(p[2]))
+	sub(/^[ \t]+/, "", rest)
+	sub(/[ \t\r]+$/, "", rest)
+	OPT_VAL = rest
+	if (rest == "") return 1
+	c = substr(rest, 1, 1)
+	if (c != "\"" && c != "\047") {
+		split(rest, qa, /[ \t]+/)
+		OPT_VAL = qa[1]
+		return 1
+	}
+	q = c; esc = 0; closed = 0; val = ""
+	for (i = 2; i <= length(rest); i++) {
+		c = substr(rest, i, 1)
+		if (q == "\"") {
+			if (esc) { val = val c; esc = 0; continue }
+			if (c == "\\") { esc = 1; continue }
+			if (c == "\"") { closed = 1; break }
+			val = val c
+			continue
+		}
+		if (c == "\047") { closed = 1; break }
+		val = val c
+	}
+	if (closed) OPT_VAL = val
+	return 1
+}
+
 function blocktext(i,	e,	j, t, s) {
 	e = (i < nb) ? bs[i + 1] - 1 : NR
 	t = ""
 	# 只拼接块内的 option/list 行。块间注释、空行不能算进前一个块，
 	# 否则一段含 isp_split 字样的注释就会把上面的用户规则误判成我们的。
-	# AUDIT-FIX-C9: 行尾 # 注释要剥掉——`option foo '1' # option isp_split '1'`
-	# 这种注释会让 is_ours() 误判成"本工具的规则块"并把它删掉。
-	for (j = bs[i]; j <= e; j++)
-		if (line[j] ~ /^[[:space:]]*(option|list)[[:space:]]/) {
-			s = line[j]
-			sub(/#.*/, "", s)
+	# AUDIT-FIX2-R2-10: 注释必须按引号解析后剥掉，引号内的 # 不是注释。
+	for (j = bs[i]; j <= e; j++) {
+		s = strip_comment(line[j])
+		sub(/\r$/, "", s)
+		if (s ~ /^[[:space:]]*(option|list)[[:space:]]/)
 			t = t " " s
-		}
+	}
 	return t
 }
 
-function is_ours(i,	t) {
+function is_ours(i,	e,	j) {
 	if (bt[i] != "rule")
 		return 0
-	t = blocktext(i)
-	if (t ~ /option[[:space:]]+isp_split[[:space:]]+['"]1['"]/)
-		return 1
+	e = (i < nb) ? bs[i + 1] - 1 : NR
+	for (j = bs[i]; j <= e; j++) {
+		if (!parse_opt(line[j]))
+			continue
+		# 只认真实所有权选项：option（不是 list）+ 名字精确 isp_split +
+		# 完整值精确 1。值里只是“提到” isp_split 的 note 不算。
+		if (OPT_TYPE == "option" && OPT_NAME == "isp_split" && OPT_VAL == "1")
+			return 1
+	}
 	return 0
 }
 
@@ -76,7 +145,9 @@ function pin_hit(a, b,	i) {
 }
 
 function pin_wanted(pp,	arr, n, i,	p) {
-	n = split(pp, arr, /[ ,]+/)
+	# AUDIT-FIX2-R3-2: UCI 常见 Tab 对齐，分隔符必须把 \t/\r 也算进去；
+	# 旧版 split(/[ ,]+/) 会让 p 尾部残留 \t，端口正则静默失配。
+	n = split(pp, arr, /[ \t\r,]+/)
 	for (i = 1; i <= n; i++) {
 		p = arr[i]
 		gsub(/['"]/, "", p)
@@ -97,9 +168,12 @@ function is_pin(i,	e,	j,	v,	n,	k,	arr,	p, a, b, t, pr) {
 		v = line[j]
 		# AUDIT-FIX-C9: 先剥行尾 # 注释，否则 `dest_port '80' # 8082` 的注释
 		# 会被当成端口值，把不该搬的块搬走。
-		sub(/#.*/, "", v)
+		# AUDIT-FIX2-R3-2: 注释只在引号外生效；Tab/CR 也纳入分隔符，
+		# 否则 `option dest_port '8082'\t# 注释` 会静默失配。
+		v = strip_comment(v)
 		sub(/^[[:space:]]*(option|list)[[:space:]]+(dest_port|src_port)[[:space:]]+/, "", v)
 		gsub(/['"]/, "", v)
+		gsub(/[\t\r]/, " ", v)
 		n = split(v, arr, /[ ,]+/)
 		for (k = 1; k <= n; k++) {
 			p = arr[k]
