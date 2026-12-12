@@ -15,6 +15,8 @@
 #   R3-5      无 libm awk：CGNAT/私网判定不用 2^k
 #   R4        selftest/export 持锁、批文件写入检查、export 先验路径
 #   R2-11/R3-1 wizard.js：轮询 token 竞态、净机 gate（node 子测试）
+#   R5-1/R5-2  净机新装：init --bind / bootstrap 不因 delete 不存在项失败
+#   R5-3       bootstrap --rollback 走私有事务，不捎带提交管理员 delta
 #
 # 做法：从真实脚本里**按函数名抽出实现**再 eval，不复制一份"测试专用实现"——
 # 复制会让测试和产品代码各走各的（本仓库 F7 的教训）。rollback 与 UCI 事务
@@ -765,6 +767,427 @@ if [ "$_rc" -ne 0 ] && [ "$_before" = "$_after" ]; then
 else
 	ng "R1-2 commit 失败仍报告成功（rc=$_rc）"
 fi
+
+echo "== R5-1/R5-2 净机新装：delete 不存在的 use_member/track_ip 不再当致命"
+# 真实用户第一印象路径：配置里没有任何 mwan3 policy/interface（净机）。
+# 旧写法对刚建段里"本来就不存在"的选项执行 uci delete，libuci 返回非 0
+# 被当成致命错误，首次 init --bind / bootstrap --apply 直接失败（B8）。
+# 这里用忠实的 uci 替身（delete 对不存在项返回 1、commit 会合并全局 delta）
+# 跑真实函数，断言看落盘后的正式文件。
+R5=$TMP/r5
+mkdir -p "$R5/bin" "$R5/s/config" "$R5/etc" "$R5/work" "$R5/state"
+cat >"$R5/bin/uci" <<'FAKEUCI'
+#!/bin/sh
+# 最小 uci 替身：支持 -q/-c/-t、show/get/set/delete/add_list/commit，
+# delete 对不存在的选项/段返回 1（与 libuci 一致，R5 的根因就在这里），
+# 非私有 confdir 的 commit 会把 global_delta 合并进正式配置（模拟管理员
+# 在 /tmp/.uci 里的待提交改动），以便对照"全局 commit 会捎带 delta"。
+S=${FAKE_UCI_STATE:?}
+CONFDIR=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-q) shift ;;
+	-c) CONFDIR=$2; shift 2 ;;
+	-t) shift 2 ;;
+	*) break ;;
+	esac
+done
+cmd=$1
+shift
+printf '%s|%s\n' "${CONFDIR:-GLOBAL}" "$cmd $*" >>"$S/calls.log"
+cfgfile() {
+	if [ -n "$CONFDIR" ]; then
+		printf '%s/%s' "$CONFDIR" "$1"
+	else
+		printf '%s/%s' "${FAKE_UCI_CONFDIR:-$S/config}" "$1"
+	fi
+}
+showpkg() {
+	_f=$(cfgfile "$1")
+	[ -f "$_f" ] || return 1
+	awk -v p="$1" '
+		/^[ \t]*config[ \t]/ {
+			sec = $3; gsub(/[\047"]/, "", sec); print p "." sec "=" $2; next
+		}
+		/^[ \t]*(option|list)[ \t]/ {
+			opt = $2; v = $0
+			sub(/^[ \t]*(option|list)[ \t]+[^ \t]+[ \t]+/, "", v)
+			gsub(/^[\047"]/, "", v); gsub(/[\047"]$/, "", v)
+			print p "." sec "." opt "=\047" v "\047"
+		}
+	' "$_f"
+}
+delta_get() {
+	[ -z "$CONFDIR" ] || return 1
+	[ -f "$S/global_delta" ] || return 1
+	_v=$(awk -F= -v k="$1" '$1 == k { v = $0; sub(/^[^=]*=/, "", v); print v; got = 1 }
+		END { exit !got }' "$S/global_delta")
+	[ -n "$_v" ] || return 1
+	printf '%s\n' "$_v"
+}
+case "$cmd" in
+show)
+	showpkg "$1" || exit 1
+	if [ -z "$CONFDIR" ] && [ -f "$S/global_delta" ]; then
+		awk -F= -v p="$1" 'index($0, p ".") == 1 {
+			k = $0; sub(/=.*/, "", k); v = $0; sub(/^[^=]*=/, "", v)
+			print k "=\047" v "\047"
+		}' "$S/global_delta"
+	fi
+	;;
+get)
+	if _dv=$(delta_get "$1"); then printf '%s\n' "$_dv"; exit 0; fi
+	_pkg=${1%%.*}; _rest=${1#*.}
+	showpkg "$_pkg" 2>/dev/null | awk -F= -v k="$_rest" '
+		{ p = $1; sub(/^[^.]*\./, "", p);
+		  if (p == k) { v = $0; sub(/^[^=]*=/, "", v); gsub(/^\047|\047$/, "", v); print v; got = 1 } }
+		END { exit !got }'
+	;;
+set)
+	_left=${1%%=*}; _val=${1#*=}
+	_pkg=${_left%%.*}; _rest=${_left#*.}
+	_f=$(cfgfile "$_pkg")
+	[ -f "$_f" ] || exit 1
+	case "$_rest" in
+	*.*)
+		_sec=${_rest%%.*}; _opt=${_rest#*.}
+		awk -v sec="$_sec" -v opt="$_opt" -v val="$_val" '
+			/^[ \t]*config[ \t]/ {
+				if (inb && !done) { print "\toption " opt " \047" val "\047"; done = 1 }
+				inb = 0
+				n = split($0, q, "\047")
+				if (n >= 2 && q[2] == sec) { inb = 1; seen = 1 }
+				print; next
+			}
+			inb && /^[ \t]*(option|list)[ \t]/ {
+				ln = $0; sub(/^[ \t]+/, "", ln)
+				split(ln, f, /[ \t]+/)
+				if (f[2] == opt) { print "\toption " opt " \047" val "\047"; done = 1; next }
+			}
+			{ print }
+			END { if (inb && !done) print "\toption " opt " \047" val "\047"; exit !seen }
+		' "$_f" >"$_f.new" && mv "$_f.new" "$_f" || { rm -f "$_f.new"; exit 1; }
+		;;
+	*)
+		# 段赋值 pkg.sec=type：不存在则创建（bootstrap/init 建新段靠这一步）。
+		if showpkg "$_pkg" 2>/dev/null | grep -q "^$_pkg\\.$_rest="; then
+			:
+		else
+			printf "\nconfig %s '%s'\n" "$_val" "$_rest" >>"$_f" || exit 1
+		fi
+		;;
+	esac
+	;;
+delete)
+	[ "${FAKE_UCI_FAIL_DELETE:-0}" = "1" ] && exit 1
+	_pkg=${1%%.*}; _rest=${1#*.}
+	_f=$(cfgfile "$_pkg")
+	[ -f "$_f" ] || exit 1
+	case "$_rest" in
+	*.*)
+		_sec=${_rest%%.*}; _opt=${_rest#*.}
+		awk -v sec="$_sec" -v opt="$_opt" '
+			/^[ \t]*config[ \t]/ {
+				n = split($0, q, "\047")
+				inb = (n >= 2 && q[2] == sec)
+				print; next
+			}
+			inb && /^[ \t]*(option|list)[ \t]/ {
+				ln = $0; sub(/^[ \t]+/, "", ln)
+				split(ln, f, /[ \t]+/)
+				if (f[2] == opt) { found = 1; next }
+			}
+			{ print }
+			END { exit !found }
+		' "$_f" >"$_f.new"
+		;;
+	*)
+		awk -v sec="$_rest" '
+			/^[ \t]*config[ \t]/ {
+				if (inb) inb = 0
+				n = split($0, q, "\047")
+				if (n >= 2 && q[2] == sec) { inb = 1; found = 1; next }
+				print; next
+			}
+			{ if (!inb) print }
+			END { exit !found }
+		' "$_f" >"$_f.new"
+		;;
+	esac
+	if [ "$?" -ne 0 ]; then rm -f "$_f.new"; exit 1; fi
+	mv "$_f.new" "$_f"
+	;;
+add_list)
+	_left=${1%%=*}; _val=${1#*=}
+	_pkg=${_left%%.*}; _rest=${_left#*.}; _sec=${_rest%%.*}; _opt=${_rest#*.}
+	_f=$(cfgfile "$_pkg")
+	[ -f "$_f" ] || exit 1
+	awk -v sec="$_sec" -v opt="$_opt" -v val="$_val" '
+		function emit() { print "\tlist " opt " \047" val "\047" }
+		/^[ \t]*config[ \t]/ {
+			if (inb) { emit(); inb = 0 }
+			n = split($0, q, "\047")
+			if (n >= 2 && q[2] == sec) { inb = 1; seen = 1 }
+			print; next
+		}
+		{ print }
+		END { if (inb) emit(); exit !seen }
+	' "$_f" >"$_f.new"
+	if [ "$?" -ne 0 ]; then rm -f "$_f.new"; exit 1; fi
+	mv "$_f.new" "$_f"
+	;;
+commit)
+	if [ -n "$CONFDIR" ]; then :; else
+		[ -f "$S/global_delta" ] || exit 0
+		while IFS= read -r _dl || [ -n "$_dl" ]; do
+			[ -n "$_dl" ] || continue
+			"$0" set "$_dl" || exit 1
+		done <"$S/global_delta"
+		: >"$S/global_delta"
+	fi
+	;;
+revert) : ;;
+*) exit 1 ;;
+esac
+FAKEUCI
+chmod +x "$R5/bin/uci"
+PATH="$R5/bin:$PATH"
+export PATH
+FAKE_UCI_STATE=$R5/s
+FAKE_UCI_CONFDIR=$R5/etc
+export FAKE_UCI_STATE FAKE_UCI_CONFDIR
+CFG_MWAN3=$R5/etc/mwan3
+WORK=$R5/work
+STATE_DIR=$R5/state
+eval "$(extract "$SRC" _uci_txn_run)"
+eval "$(extract "$SRC" uci)"
+eval "$(extract "$SRC" _uci_txn_begin)"
+eval "$(extract "$SRC" _uci_txn_commit)"
+eval "$(extract "$SRC" _uci_txn_unchanged)"
+eval "$(extract "$SRC" _uci_txn_install)"
+eval "$(extract "$SRC" _uci_txn_end)"
+eval "$(extract "$SRC" _mwan3_atomic_install)"
+eval "$(extract "$SRC" _uci_drop_opt)"
+eval "$(extract "$SRC" _uci_init)"
+eval "$(extract "$SRC" _init_member_name)"
+eval "$(extract "$SRC" _init_apply_bind)"
+eval "$(extract "$SRC" _bt_apply)"
+eval "$(extract "$SRC" _ts_text)"
+
+# 净机配置：只有 globals 与一个未带标记的 wanb 接口，没有任何 policy/member。
+r5_reset_cfg() {
+	cat >"$CFG_MWAN3" <<'EOF'
+config globals 'globals'
+	option mmx_mask '0x3F00'
+
+config interface 'wanb'
+	option metric '7'
+EOF
+	cp "$CFG_MWAN3" "$R5/s/config/mwan3"
+	: >"$R5/s/global_delta"
+	: >"$R5/s/calls.log"
+}
+r5_seed_marked_policy() {
+	cat >>"$CFG_MWAN3" <<'EOF'
+
+config policy 'wan'
+	option isp_split '1'
+	list use_member 'isp_split_wan_old'
+
+config member 'isp_split_wan_old'
+	option interface 'wanb'
+	option isp_split '1'
+EOF
+	cp "$CFG_MWAN3" "$R5/s/config/mwan3"
+}
+
+# R5-1a：净机首次 init --bind。旧写法在"清理旧 use_member"处 die。
+r5_reset_cfg
+_uci_txn_begin mwan3 || ng "R5-1 无法建立私有事务"
+_r51a=0
+if ( _init_apply_bind wan wan ) >"$R5/last.log" 2>&1; then
+	_r51a=1
+fi
+if [ "$_r51a" = "1" ] && _uci_txn_commit && _uci_txn_install; then
+	if grep -q "^config policy 'wan'" "$CFG_MWAN3" &&
+		grep -q "^config member 'isp_split_wan_m1'" "$CFG_MWAN3" &&
+		[ "$(grep -c "use_member 'isp_split_wan_m1'" "$CFG_MWAN3")" = "1" ] &&
+		! grep -q '^option use_member' "$CFG_MWAN3"; then
+		ok "R5-1a 净机首次 init --bind 建成 policy+member（不再因 delete 不存在项失败）"
+	else
+		ng "R5-1a 正式配置里没有按预期新增策略/成员"
+		sed 's/^/    /' "$CFG_MWAN3"
+	fi
+else
+	ng "R5-1a 净机首次 init --bind 仍失败（rc=$_r51a）"
+	sed 's/^/    /' "$R5/last.log" | tail -6
+fi
+_uci_txn_end
+
+# R5-1b：同名带标记策略已存在旧 use_member 时，必须真的替换而不是叠加。
+r5_reset_cfg
+r5_seed_marked_policy
+_uci_txn_begin mwan3 || ng "R5-1 无法建立私有事务"
+_r51b=0
+if ( _init_apply_bind wan wan ) >"$R5/last.log" 2>&1; then
+	_r51b=1
+fi
+if [ "$_r51b" = "1" ] && _uci_txn_commit && _uci_txn_install; then
+	if [ "$(grep -c "use_member 'isp_split_wan_m1'" "$CFG_MWAN3")" = "1" ] &&
+		! grep -q "use_member 'isp_split_wan_old'" "$CFG_MWAN3"; then
+		ok "R5-1b 已存在的旧 use_member 仍被真正清掉（只留新成员）"
+	else
+		ng "R5-1b 旧 use_member 未被替换"
+		sed 's/^/    /' "$CFG_MWAN3"
+	fi
+else
+	ng "R5-1b 幂等更新失败（rc=$_r51b）"
+	sed 's/^/    /' "$R5/last.log" | tail -6
+fi
+_uci_txn_end
+
+# R5-1c：真失败不能被当成"已不存在"吞掉：delete 返回错误时必须中止且不落盘。
+r5_reset_cfg
+r5_seed_marked_policy
+_before51=$(md5sum "$CFG_MWAN3" | awk '{ print $1 }')
+_uci_txn_begin mwan3 || ng "R5-1 无法建立私有事务"
+FAKE_UCI_FAIL_DELETE=1
+export FAKE_UCI_FAIL_DELETE
+_r51c=0
+if ( _init_apply_bind wan wan ) >"$R5/last.log" 2>&1; then
+	_r51c=1
+fi
+unset FAKE_UCI_FAIL_DELETE
+_uci_txn_end
+_after51=$(md5sum "$CFG_MWAN3" | awk '{ print $1 }')
+if [ "$_r51c" = "0" ] && [ "$_before51" = "$_after51" ]; then
+	ok "R5-1c 存在的选项删不掉时仍中止，正式配置未改动"
+else
+	ng "R5-1c 真失败被静默吞掉（rc=$_r51c）"
+fi
+
+# R5-2：净机 bootstrap 新建接口。旧写法对不存在的 track_ip 执行
+# delete 并 || return 1，计划里第一个 interface 段就失败。
+r5_reset_cfg
+BT_TRACK="1.1.1.1 8.8.8.8"
+BT_CREATE="interface|wan|wan
+member|wan_m1_w1|wan
+policy|balanced|wan_m1_w1"
+_r52=0
+if ( _bt_apply ) >"$R5/last.log" 2>&1; then
+	_r52=1
+fi
+if [ "$_r52" = "1" ] &&
+	grep -q "^config interface 'wan'" "$CFG_MWAN3" &&
+	grep -q "list track_ip '1.1.1.1'" "$CFG_MWAN3" &&
+	grep -q "list track_ip '8.8.8.8'" "$CFG_MWAN3" &&
+	grep -q "^config member 'wan_m1_w1'" "$CFG_MWAN3" &&
+	grep -q "^config policy 'balanced'" "$CFG_MWAN3" &&
+	grep -q "use_member 'wan_m1_w1'" "$CFG_MWAN3"; then
+	ok "R5-2 净机 bootstrap 新建接口+成员+策略段成功（track_ip 先查存在再删）"
+else
+	ng "R5-2 净机 bootstrap 失败（rc=$_r52）"
+	sed 's/^/    /' "$R5/last.log" | tail -6
+fi
+
+echo "== R5-3 bootstrap --rollback 私有事务：管理员 delta 不被捎带提交"
+R5T=$TMP/r5t
+mkdir -p "$R5T/base/work" "$R5T/etc/config" "$R5T/s/config"
+C=$R5T/etc/config/mwan3
+r5t_seed() {
+	cat >"$C" <<'EOF'
+config globals 'globals'
+	option mmx_mask '0x3F00'
+
+config interface 'wanb'
+	option metric '7'
+
+config policy 'pol_a'
+	option isp_split '1'
+	list use_member 'isp_split_wan_m1'
+
+config member 'isp_split_wan_m1'
+	option interface 'wan'
+	option isp_split '1'
+
+config interface 'wan'
+	option isp_split '1'
+
+config rule 'rule_a'
+	option isp_split '1'
+	option use_policy 'pol_a'
+EOF
+	printf 'mwan3.wanb.metric=77\n' >"$R5T/s/global_delta"
+	cp "$C" "$R5T/s/config/mwan3"
+	: >"$R5T/s/calls.log"
+}
+r5t_run() { # $1=1 打开私有事务
+	FAKE_UCI_STATE=$R5T/s FAKE_UCI_CONFDIR=$R5T/etc/config \
+		ISP_SPLIT_DESTDIR=$R5T ISP_SPLIT_BASE=$R5T/base \
+		ISP_SPLIT_MWAN3=$C MWAN3_SERVICE=$R5T/no-such-service \
+		ISP_SPLIT_UCI_TXN=$1 \
+		sh "$LIB/teardown.sh" mwan3 --i-know-what-im-doing >"$R5T/out.log" 2>&1
+}
+
+# 对照组：不打开私有事务（= 旧路径）时，管理员 delta 会被全局 commit
+# 捎带落盘——这正是 R5-3 要修的 B8 尾巴。替身必须忠实复现，否则本组
+# 断言没有意义。
+r5t_seed
+r5t_run 0
+_rc0=$?
+if [ "$_rc0" -eq 0 ] && grep -q "option metric '77'" "$C"; then
+	ok "R5-3 对照：全局 commit 会把管理员未提交 delta 一并落盘（旧路径）"
+else
+	ng "R5-3 对照未能复现全局 commit 捎带 delta（rc=$_rc0）"
+fi
+
+r5t_seed
+_delta_before=$(md5sum "$R5T/s/global_delta" | awk '{ print $1 }')
+r5t_run 1
+_rc1=$?
+_delta_after=$(md5sum "$R5T/s/global_delta" | awk '{ print $1 }')
+if [ "$_rc1" -eq 0 ] && ! grep -q isp_split "$C" &&
+	grep -q "option metric '7'" "$C" && [ "$_delta_before" = "$_delta_after" ]; then
+	ok "R5-3 私有事务回滚：标记段删净，管理员 delta 逐字节不变"
+else
+	ng "R5-3 私有事务回滚失败（rc=$_rc1 delta_same=$([ "$_delta_before" = "$_delta_after" ] && echo yes || echo no)）"
+	sed 's/^/    /' "$R5T/out.log" | tail -8
+	sed 's/^/    /' "$C"
+fi
+if [ "$(grep -c '^GLOBAL|' "$R5T/s/calls.log")" = "0" ] &&
+	grep -q '|.*mwan3_txn_' "$R5T/s/calls.log" &&
+	! ls "$R5T/base/work" 2>/dev/null | grep -q '^uci-txn'; then
+	ok "R5-3 回滚全部 uci 调用走私有 confdir/临时包名，事务目录已清理"
+else
+	ng "R5-3 有调用绕过私有事务"
+	sed 's/^/    /' "$R5T/s/calls.log"
+fi
+
+# R5-3b：真实入口 `isp-split bootstrap --rollback --yes`（主脚本 → teardown）。
+# 断言主线：私有事务确实被主脚本打开（calls.log 里没有全局 commit），
+# 管理员 delta 逐字节不变，标记段删净、手配段保留。
+r5t_seed
+printf 'ISP_TABLE="\nchinatelecom:isp_tel:wan_only:1\n"\nDNS_TABLE=""\n' >"$R5T/conf"
+_delta_before=$(md5sum "$R5T/s/global_delta" | awk '{ print $1 }')
+FAKE_UCI_STATE=$R5T/s FAKE_UCI_CONFDIR=$R5T/etc/config \
+	ISP_SPLIT_BASE=$R5T/base ISP_SPLIT_CONF=$R5T/conf ISP_SPLIT_LIB=$LIB \
+	ISP_SPLIT_MWAN3=$C MWAN3_SERVICE=$R5T/no-such-service \
+	sh "$SRC" bootstrap --rollback --yes >"$R5T/s5.log" 2>&1
+_rc=$?
+_delta_after=$(md5sum "$R5T/s/global_delta" | awk '{ print $1 }')
+if [ "$_rc" -eq 0 ] && ! grep -q isp_split "$C" &&
+	grep -q "option metric '7'" "$C" && [ "$_delta_before" = "$_delta_after" ] &&
+	! grep -q '^GLOBAL|commit' "$R5T/s/calls.log"; then
+	ok "R5-3b 真实 bootstrap --rollback 入口走私有事务（无全局 commit，delta 不变）"
+else
+	ng "R5-3b bootstrap --rollback 入口仍走全局 commit（rc=$_rc）"
+	sed 's/^/    /' "$R5T/s5.log" | tail -8
+	sed 's/^/    /' "$R5T/s/calls.log" | tail -6
+fi
+
+# 后续测试不依赖 R5 的 uci 替身，恢复 PATH 与变量。
+PATH=${PATH#"$R5/bin:"}
+export PATH
 
 echo "== A5/C10 doctor 位段：十进制掩码 + 算术注入"
 eval "$(extract "$DOC" _doc_dec_norm)"

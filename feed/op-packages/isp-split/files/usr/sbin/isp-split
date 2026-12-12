@@ -3042,6 +3042,31 @@ _uci_init() {
 	uci "$@"
 }
 
+# AUDIT-FIX3-R5-1/R5-2: 净机新装路径上，刚建的策略/接口段里 use_member、
+# track_ip 本来就不存在，而 `uci delete` 对"选项不存在"同样返回非 0。
+# 旧写法把这种正常情况当致命错误，于是首次 `init --bind` /
+# `bootstrap --apply` 直接失败（B8 回归）。这里先查存在再删：
+# "已经不存在"视为成功；存在却删不掉才是真失败（不能让真实故障静默通过）。
+_uci_drop_opt() { # <pkg.section.option>：已存在则删除，返回是否成功
+	_dro_path=$1
+	case "$_dro_path" in
+	*.*.*) ;;
+	*) return 1 ;;
+	esac
+	_dro_sec=${_dro_path%.*}
+	# get 对"列表/空值"的返回值在 libuci 各版本上并不完全一致，再补一条
+	# show：任一条能读到就说明选项存在。两条都失败才进入"不存在"分支。
+	if _uci_init -q get "$_dro_path" >/dev/null 2>&1 ||
+		_uci_init -q show "$_dro_path" >/dev/null 2>&1; then
+		_uci_init -q delete "$_dro_path"
+		return $?
+	fi
+	# 选项读不到时再确认段本身还在：段都不在说明事务目录/路径出了问题，
+	# 不能把真实故障当成"已不存在"糊过去。
+	_uci_init -q get "$_dro_sec" >/dev/null 2>&1 || return 1
+	return 0
+}
+
 # 写入/更新一个策略的绑定。幂等：同名带标记段只更新成员，不追加。
 _init_apply_bind() {
 	_ab_pol=$1
@@ -3087,7 +3112,9 @@ _init_apply_bind() {
 		die "无法写入成员 '$_ab_mem' 的 isp_split 标记"
 	# AUDIT-FIX2-R1-2: 删除旧 use_member 也必须检查。旧写法忽略失败后继续
 	# add_list，会把“旧成员还在 + 新成员又加进去”的半套策略提交。
-	_uci_init -q delete "mwan3.$_ab_pol.use_member" ||
+	# AUDIT-FIX3-R5-1: 但净机首次 init 时该选项还不存在（delete 返回 1 是
+	# 正常现象），必须先查存在再删，否则首次 `init --bind` 必定失败。
+	_uci_drop_opt "mwan3.$_ab_pol.use_member" ||
 		die "无法清理策略 '$_ab_pol' 的旧 use_member"
 	_uci_init add_list "mwan3.$_ab_pol.use_member=$_ab_mem" ||
 		die "无法把成员 '$_ab_mem' 写入策略 '$_ab_pol'"
@@ -3457,7 +3484,9 @@ _bt_apply() {
 			uci set "mwan3.$_bt_nm.family=ipv4" || return 1
 			uci set "mwan3.$_bt_nm.track_method=ping" || return 1
 			uci set "mwan3.$_bt_nm.initial_state=online" || return 1
-			uci -q delete "mwan3.$_bt_nm.track_ip" 2>/dev/null || return 1
+			# AUDIT-FIX3-R5-2: 新建接口段还没有 track_ip，delete 返回非 0
+			# 是正常情况；旧写法 || return 1 会让净机 bootstrap 直接失败。
+			_uci_drop_opt "mwan3.$_bt_nm.track_ip" 2>/dev/null || return 1
 			for _bt_tip in $BT_TRACK; do
 				uci add_list "mwan3.$_bt_nm.track_ip=$_bt_tip" || return 1
 			done
@@ -3623,8 +3652,12 @@ BOOTHELP
 		# --i-know-what-im-doing：BASE 可能被 ISP_SPLIT_BASE 覆盖（自检/沙箱），
 		# 而 mwan3 作用域只删 UCI 段、从不删 BASE 下的文件，所以这里的显式确认
 		# 不比 uninstall（会 rm -rf BASE）的风险高。
+		# AUDIT-FIX3-R5-3: 回滚走私有 UCI 事务（ISP_SPLIT_UCI_TXN=1），
+		# 不再全局 commit mwan3——否则 /tmp/.uci/mwan3 里管理员未提交的
+		# 改动会被回滚顺手落盘。路径也显式传给 teardown。
 		ISP_SPLIT_BASE=$BASE ISP_SPLIT_CONF=$CONF ISP_SPLIT_CRONTAB=$CRONTAB \
 			ISP_SPLIT_LIB=$LIB MWAN3_SERVICE=$MWAN3_SERVICE \
+			ISP_SPLIT_UCI_TXN=1 ISP_SPLIT_MWAN3=$CFG_MWAN3 \
 			DNSDIR=$DNSDIR DNSMASQ_DEFAULT_DIR=$DNSMASQ_DEFAULT_DIR \
 			DNSMASQ_CONF_GLOB=$DNSMASQ_CONF_GLOB \
 			sh "$LIB/teardown.sh" mwan3 --i-know-what-im-doing ||
