@@ -64,11 +64,25 @@ _doc_jstr() {
 
 _doc_jbool() { [ "${1:-0}" = "1" ] && printf 'true' || printf 'false'; }
 
-# 0x.. -> 十进制。空串/非法 -> 0（调用方不因此 die）。
+# 0x.. 或十进制 -> 十进制。空串/非法 -> 0（调用方不因此 die）。
+#
+# AUDIT-FIX-A5: 只认 0x 前缀会把十进制写法（mwan3.globals.mmx_mask 两种写法
+#   都出现过，uci 里 `set mwan3.globals.mmx_mask=16128` 很常见）静默转成 0，
+#   于是整段位段冲突检测失效。现在两种进制都接受。
+# AUDIT-FIX-C10: 求值前必须全串校验。旧写法只查 0x 前缀就丢给 $(( ))，nft 输出
+#   带尾随字符（`0x100,`）时会在 set -u 下崩掉 rc=2，更糟的是 `$(( a=1 ))` 这类
+#   表达式能直接改写调用方的变量。现在只放行 0x[0-9a-fA-F]+ 和 [0-9]+。
 _doc_hex() {
 	case "${1:-}" in
-	0x* | 0X*) ;;
-	*)
+	0x* | 0X*)
+		case "${1#??}" in
+		'' | *[!0-9a-fA-F]*)
+			printf '0'
+			return 0
+			;;
+		esac
+		;;
+	'' | *[!0-9]*)
 		printf '0'
 		return 0
 		;;
@@ -78,11 +92,23 @@ _doc_hex() {
 
 # 同上，但结果放全局 HEX：循环里用它可以完全避免 fork（x86 VM 上 148 个写者
 # 从 4.2s 降到 <1s）。用法：_doc_hx "$v"; _owned=$(( HEX & _M ))。
+# 校验规则与 _doc_hex 完全一致（AUDIT-FIX-A5 / AUDIT-FIX-C10）。
 _doc_hx() {
 	case "${1:-}" in
-	0x* | 0X* | [0-9]*) HEX=$(( $1 )) 2>/dev/null || HEX=0 ;;
-	*) HEX=0 ;;
+	0x* | 0X*)
+		case "${1#??}" in
+		'' | *[!0-9a-fA-F]*)
+			HEX=0
+			return 0
+			;;
+		esac
+		;;
+	'' | *[!0-9]*)
+		HEX=0
+		return 0
+		;;
 	esac
+	HEX=$(( $1 )) 2>/dev/null || HEX=0
 }
 
 # 十进制 -> 0x 小写字符串（用于 JSON 里的掩码/值展示）
@@ -736,8 +762,12 @@ _doc_wr_eval() { # <field> <form> <mask> <value> <src>
 	esac
 	case "$_wre_form" in
 	set)
+		# AUDIT-FIX-A5: 整值赋值（`ct mark set 0x100`）不只在置位——位段内
+		# 没被写进值的位同时被清 0。旧实现只统计置位，于是"整值写一个位段外
+		# 常量"会清掉所有线路位却判成无冲突（漏报）。
 		_doc_hx "$_wre_val"
 		WR_BITS=$HEX
+		WR_CLEAR=$(( ~HEX & DOC_MMX_MASK_DEC ))
 		WR_KIND=literal
 		;;
 	or)

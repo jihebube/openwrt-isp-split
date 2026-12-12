@@ -21,14 +21,19 @@
 #
 # 注意：awk 函数除首参外多写的形参才是局部变量，务必写全，否则污染全局。
 
-function blocktext(i,	e,	j,	t) {
+function blocktext(i,	e,	j, t, s) {
 	e = (i < nb) ? bs[i + 1] - 1 : NR
 	t = ""
 	# 只拼接块内的 option/list 行。块间注释、空行不能算进前一个块，
 	# 否则一段含 isp_split 字样的注释就会把上面的用户规则误判成我们的。
+	# AUDIT-FIX-C9: 行尾 # 注释要剥掉——`option foo '1' # option isp_split '1'`
+	# 这种注释会让 is_ours() 误判成"本工具的规则块"并把它删掉。
 	for (j = bs[i]; j <= e; j++)
-		if (line[j] ~ /^[[:space:]]*(option|list)[[:space:]]/)
-			t = t " " line[j]
+		if (line[j] ~ /^[[:space:]]*(option|list)[[:space:]]/) {
+			s = line[j]
+			sub(/#.*/, "", s)
+			t = t " " s
+		}
 	return t
 }
 
@@ -41,19 +46,46 @@ function is_ours(i,	t) {
 	return 0
 }
 
-# 端口列表 -> PIN[] 查找表（BEGIN 里灌）
+# 端口/端口范围 -> 区间表 PINI[]/PINJ[]（BEGIN 里灌）
+# AUDIT-FIX-C9: 旧实现 gsub(/[^0-9]/,"",p) 把 "80-82" 拼成 "8082"，端口范围的
+# 语义被吃掉（44-83 -> 4483），钉线判断于是漏搬或错搬。现在一律按 [起,止]
+# 区间处理：80-82 与 pinports 里的 81 能正确命中，8082 不会误命中。
+function pin_add(tok,	pr, a, b, t) {
+	if (tok ~ /^[0-9]+$/) {
+		a = tok + 0
+		b = a
+	} else if (tok ~ /^[0-9]+[-:][0-9]+$/) {
+		split(tok, pr, /[-:]/)
+		a = pr[1] + 0
+		b = pr[2] + 0
+		if (a > b) { t = a; a = b; b = t }
+	} else {
+		# 服务名（http/https…）或空串：与旧版一致，忽略
+		return
+	}
+	PINI[++npin] = a
+	PINJ[npin] = b
+}
+
+# 区间 [a,b] 是否与任一钉线端口区间相交
+function pin_hit(a, b,	i) {
+	for (i = 1; i <= npin; i++)
+		if (a <= PINJ[i] && b >= PINI[i])
+			return 1
+	return 0
+}
+
 function pin_wanted(pp,	arr, n, i,	p) {
 	n = split(pp, arr, /[ ,]+/)
 	for (i = 1; i <= n; i++) {
 		p = arr[i]
-		gsub(/[^0-9]/, "", p)
-		if (p != "")
-			PIN[p] = 1
+		gsub(/['"]/, "", p)
+		pin_add(p)
 	}
 }
 
 # 该 rule 块是否声明了 pinports 里的端口（option/list dest_port|src_port）
-function is_pin(i,	e,	j,	v,	n,	k,	arr,	p) {
+function is_pin(i,	e,	j,	v,	n,	k,	arr,	p, a, b, t, pr) {
 	if (bt[i] != "rule")
 		return 0
 	if (is_ours(i))
@@ -63,13 +95,26 @@ function is_pin(i,	e,	j,	v,	n,	k,	arr,	p) {
 		if (line[j] !~ /^[[:space:]]*(option|list)[[:space:]]+(dest_port|src_port)[[:space:]]/)
 			continue
 		v = line[j]
+		# AUDIT-FIX-C9: 先剥行尾 # 注释，否则 `dest_port '80' # 8082` 的注释
+		# 会被当成端口值，把不该搬的块搬走。
+		sub(/#.*/, "", v)
 		sub(/^[[:space:]]*(option|list)[[:space:]]+(dest_port|src_port)[[:space:]]+/, "", v)
 		gsub(/['"]/, "", v)
 		n = split(v, arr, /[ ,]+/)
 		for (k = 1; k <= n; k++) {
 			p = arr[k]
-			gsub(/[^0-9]/, "", p)
-			if (p != "" && (p in PIN))
+			if (p ~ /^[0-9]+$/) {
+				a = p + 0
+				b = a
+			} else if (p ~ /^[0-9]+[-:][0-9]+$/) {
+				split(p, pr, /[-:]/)
+				a = pr[1] + 0
+				b = pr[2] + 0
+				if (a > b) { t = a; a = b; b = t }
+			} else {
+				continue
+			}
+			if (pin_hit(a, b))
 				return 1
 		}
 	}

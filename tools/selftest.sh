@@ -1508,7 +1508,27 @@ else
 fi
 
 # --- 12.6 连续失败达到上限：升级为拒绝更新 ---
+# AUDIT-FIX-C13：失败计数按"失败日期"去重，同一天重复失败只计一次。要模拟
+# "连续 3 天失败"，就把记录日期改成很久以前，让下一次失败算作新的一天。
+_ms_rewind_faildate() {
+	[ -f "$1/state/sources.faildate" ] || return 0
+	awk -F '\t' -v OFS='\t' '{ $2 = "20000101"; print }' \
+		"$1/state/sources.faildate" >"$1/state/.fd.$$" &&
+		mv -f "$1/state/.fd.$$" "$1/state/sources.faildate"
+}
+# 12.5 已经失败过 1 次（同一天）-> 再失败一次仍应只算 1 天
 _ms_run "$MS/ms.conf" "$MS/base-degrade" fetch >/dev/null 2>&1
+_ms_fail_n=$(awk -F '\t' '$1 == "yfgao" { print $4 }' \
+	"$MS/base-degrade/state/sources.tsv" 2>/dev/null)
+if [ "${_ms_fail_n:-}" = "1" ]; then
+	ok "同日多次失败只计一次（失败天数仍为 1）"
+else
+	ng "同日失败被重复计数（失败天数=${_ms_fail_n:-?}，期望 1）"
+	sed 's/^/    /' "$MS/base-degrade/state/sources.tsv" 2>/dev/null
+fi
+_ms_rewind_faildate "$MS/base-degrade"
+_ms_run "$MS/ms.conf" "$MS/base-degrade" fetch >/dev/null 2>&1
+_ms_rewind_faildate "$MS/base-degrade"
 _ms_run "$MS/ms.conf" "$MS/base-degrade" fetch >/dev/null 2>&1
 if _ms_run "$MS/ms.conf" "$MS/base-degrade" fetch >"$MS/escalate.log" 2>&1; then
 	ng "校验源连续失败 3 天仍未拒绝更新"
@@ -2692,8 +2712,16 @@ mkdir -p "$B25/bin" "$B25/tmp"
 cat > "$B25/bin/uci" <<'FAKE_UCI_B25'
 #!/bin/sh
 S=${FAKE_UCI_STATE:?}
-[ "$1" = "-q" ] && shift
-[ "$1" = "-c" ] && shift 2
+# AUDIT-FIX-B8：init 现在用 `uci -t <私有暂存区>` 做事务隔离，假 uci 也要认这个
+# 开关（假 uci 的"暂存区"就是它自己的状态目录，-t/-c 只是被跳过）。选项可能以
+# 任意顺序出现在命令前，所以循环剥掉而不是只认一次。
+while :; do
+	case "${1:-}" in
+	-q) shift ;;
+	-c | -t) shift 2 ;;
+	*) break ;;
+	esac
+done
 cmd=$1
 shift
 split_path() {
@@ -6887,13 +6915,16 @@ d30_case "30.11 C3 位段只有 mwan3 自己写 -> ok" ok - d30_c3_ok_mwan3 '"mm
 d30_case "30.12 C3 第三方写者落在位段内且没有先手 rule -> conflict / MARK_OVERLAP_UNORDERED" conflict MARK_OVERLAP_UNORDERED d30_c3_conflict_unordered
 d30_case "30.13 C3 同一写者但它的 rule 排在 mwan3 之前 -> warn / MARK_OVERLAP_ORDERED" warn MARK_OVERLAP_ORDERED d30_c3_warn_ordered
 d30_case "30.14 C3 第三方 ct mark 与位段重叠（表名 oaf）-> conflict / CTMARK_COLLISION" conflict CTMARK_COLLISION d30_c3_conflict_ctmark
-d30_case "30.15 C3 第三方写者全在位段之外 -> ok / MARK_OUTSIDE" ok MARK_OUTSIDE d30_c3_ok_outside
+# AUDIT-FIX-A5：整值赋值（mark set 0x80000）会把位段内的位一并清 0，所以"值落在
+# 位段之外"不等于"不影响线路位"——判 conflict 才是对的（旧期望 ok 是漏报）。
+d30_case "30.15 C3 第三方整值写落在位段之外 -> conflict / MARK_OVERLAP_UNORDERED（整值赋值会清掉位段）" conflict MARK_OVERLAP_UNORDERED d30_c3_ok_outside
 d30_case "30.16 C3 mwan3 表不存在 -> unknown（不猜）" unknown - d30_c3_unknown
 d30_case "30.17 C3 mmx_mask 改成 0xFC00：阈值现算 + MMX_MASK_CUSTOM，不误报" ok MMX_MASK_CUSTOM d30_c3_custom_mask '"mmx_mask":"0xFC00"'
 d30_case "30.35 C3 真实 mwan3 形态（iface_in 打标 + mwan3_or_ct 同步 + 2001/2002/3001/3002）不误报 -> ok" ok - d30_c3_real_mwan3 '"excluded_count":5'
 d30_case "30.36 C3 mwan3 表在 ip family（旧实现整表落 legacy）也不误报 -> ok" ok - d30_c3_real_mwan3_ipfam '"excluded_count":5'
 d30_case "30.37 C3 真第三方 ct mark set 0x100（表名非 mwan3）仍报 conflict，hint 置信度低" conflict CTMARK_COLLISION d30_c3_third_ctmark_value '"hint_confidence":"low"'
-d30_case "30.38 C3 第三方 ct mark 落在位段之外 -> ok / MARK_OUTSIDE（不按字段名定罪）" ok MARK_OUTSIDE d30_c3_third_ctmark_outside
+# AUDIT-FIX-A5：同上，ct mark 的整值赋值同样清掉线路位（与字段名无关）。
+d30_case "30.38 C3 第三方 ct mark 整值写在位段之外 -> conflict / CTMARK_COLLISION（整值赋值会清掉位段）" conflict CTMARK_COLLISION d30_c3_third_ctmark_outside
 
 # fix39：写向位求值。OpenWrt 固件自带的 fwmark 同步（裸 `table ip mangle` /
 # `table ip6 mangle`）用 `ct mark set meta mark & 0x00ff0000` 把 packet mark 的

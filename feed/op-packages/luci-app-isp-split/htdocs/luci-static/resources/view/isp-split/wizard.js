@@ -148,6 +148,22 @@ paintLc = function(box, snap) {
 	]));
 };
 
+/* AUDIT-FIX-C11: 轮询的每一个出口（完成/超时/页面已卸载）都必须复位 busy
+   并恢复按钮。旧实现只在"启动失败"分支里复位：轮询一结束 busy 永远为 true，
+   下一次 lcRun 在 `if (self.busy) return;` 直接返回，按钮也一直是灰的——
+   向导在这一步死锁，只能重开页面。 */
+function lcDone(view) {
+	if (view._lcTimer) {
+		window.clearInterval(view._lcTimer);
+		view._lcTimer = null;
+	}
+	view.busy = false;
+	if (view._lcBtn) {
+		view._lcBtn.disabled = false;
+		view._lcBtn = null;
+	}
+}
+
 /* 后台探测：起进程 → 每 2.5s 读快照比对 generated，最多 90s */
 function lcPoll(view, baseGen) {
 	var start = Date.now();
@@ -156,14 +172,12 @@ function lcPoll(view, baseGen) {
 
 	view._lcTimer = window.setInterval(function() {
 		if (!view.body || !document.body.contains(view.body)) {
-			window.clearInterval(view._lcTimer);
-			view._lcTimer = null;
+			lcDone(view);
 			return;
 		}
 		var waited = Date.now() - start;
 		if (waited > LC_POLL_MAX_MS) {
-			window.clearInterval(view._lcTimer);
-			view._lcTimer = null;
+			lcDone(view);
 			view.setOut(_('后台体检超过 90 秒还没出结果：稍后重开本页即可看到结果。'), null, 'bad');
 			return;
 		}
@@ -172,8 +186,7 @@ function lcPoll(view, baseGen) {
 				view.setNote(_('后台体检中（已等待 ') + Math.round(waited / 1000) + _(' 秒）…'));
 				return;
 			}
-			window.clearInterval(view._lcTimer);
-			view._lcTimer = null;
+			lcDone(view);
 			view.lc = d;
 			view.setNote('');
 			view.paintStep();
@@ -187,6 +200,8 @@ function lcRun(view, btn) {
 	if (self.busy)
 		return;
 	self.busy = true;
+	/* AUDIT-FIX-C11: 记下按钮，交给 lcDone 统一恢复（轮询结束/超时也要恢复）。 */
+	self._lcBtn = btn || null;
 	if (btn)
 		btn.disabled = true;
 	self.setNote(_('正在启动后台体检…'));
@@ -198,16 +213,14 @@ function lcRun(view, btn) {
 			res, (res && res.code) ? 'bad' : '');
 
 		if (!d) {
-			self.busy = false;
-			if (btn)
-				btn.disabled = false;
+			lcDone(self);
 			self.setNote('');
 			throw new Error(out.trim() || _('linecheck --background 没有返回可解析的状态'));
 		}
 
 		var base = self.lc ? (+self.lc.generated || 0) : 0;
 		if (d.started && d.finished) {
-			self.busy = false;
+			lcDone(self);
 			return loadLc().then(function(snap) {
 				self.lc = snap;
 				self.setNote('');
@@ -219,9 +232,7 @@ function lcRun(view, btn) {
 			lcPoll(self, base);
 			return;
 		}
-		self.busy = false;
-		if (btn)
-			btn.disabled = false;
+		lcDone(self);
 		if (d.cached) {
 			return loadLc().then(function(snap) {
 				self.lc = snap;
@@ -231,9 +242,7 @@ function lcRun(view, btn) {
 		}
 		throw new Error(d.error || _('未知状态'));
 	}).catch(function(err) {
-		self.busy = false;
-		if (btn)
-			btn.disabled = false;
+		lcDone(self);
 		self.setNote('');
 		ui.addNotification(null, E('p', {}, [ _('体检失败：') + String(err) ]), 'danger');
 	});
@@ -352,6 +361,8 @@ return view.extend({
 		this.doctorBusy = false;
 		this.busy = false;
 		this._lcTimer = null;
+		/* AUDIT-FIX-C11: 轮询期间记住按钮，结束时由 lcDone 恢复。 */
+		this._lcBtn = null;
 		this._redirectTimer = null;
 		this._dryRun = null;
 
@@ -484,6 +495,11 @@ return view.extend({
 		if (this.state.step !== 0)
 			return true;
 		if (!this.doctor || this.doctorFailed())
+			return false;
+		/* AUDIT-FIX-C11: doctor 的 gate.can_wire=false（mwan3 不是 nft 版、缺
+		   集合/规则等）意味着后面每一步都必然失败，第 0 步就不该放行。
+		   旧实现只看 checks 里的 fail，gate 阻断被完全忽略。 */
+		if (this.doctor.gate && this.doctor.gate.can_wire === false)
 			return false;
 		return true;
 	},
