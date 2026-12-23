@@ -486,7 +486,7 @@ yfgao 只有 `chinanet/unicom/cmcc/cernet` 四类；`ISP_TABLE` 里的
 <!-- lc:begin -->
 | 线路体检 / NAT 判定 | 部分 | ✅ 出口类型、四段延迟、五态 NAT、归属地、可解释评分（不做 NAT1-4 细分） |
 <!-- lc:end -->
-| 开源可审计 | ❌ | ✅ MIT，纯 shell + awk，无黑盒 |
+| 开源可审计 | ❌ | ✅ MITNC-1.0（源码可审计），纯 shell + awk，无黑盒 |
 | DPI 应用识别选线 | ✅ | ❌ 见下方说明 |
 
 **已追平**：运营商分流、多线路 DNS、域名/设备级钉线——日常"电信走电信、联通走联通、CDN 调度正确"的使用体验与 iKuai 一致。
@@ -576,7 +576,8 @@ yfgao 只有 `chinanet/unicom/cmcc/cernet` 四类；`ISP_TABLE` 里的
 
 ## 许可
 
-本仓库代码 [MIT](LICENSE)。数据来源的许可红线：
+本仓库代码 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE：除 Anthropic PBC 及其关联方外，授权与 MIT 相同）。
+因点名单一主体，按 OSD 属 source-available，非 OSI 核准的开源许可。数据来源的许可红线：
 
 | 源 | 许可 | 分发 |
 |---|---|---|

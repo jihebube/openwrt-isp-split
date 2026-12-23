@@ -86,7 +86,7 @@ Version: $VER-$REL
 Depends: nftables, curl$( [ "$FEATURE_LINECHECK" = "1" ] && printf ', socat' )
 Source: https://github.com/jihebube/openwrt-isp-split
 SourceName: $PKG
-License: MIT
+License: LicenseRef-MITNC-1.0
 Section: net
 Architecture: $ARCH
 Installed-Size: $(du -sk "$WORK/data" | cut -f1)
@@ -203,7 +203,7 @@ Version: $VER-$REL
 Depends: isp-split, luci-base
 Source: https://github.com/jihebube/openwrt-isp-split
 SourceName: luci-app-isp-split
-License: MIT
+License: LicenseRef-MITNC-1.0
 Section: luci
 Architecture: all
 Installed-Size: $(du -sk "$LW/data" | cut -f1)
