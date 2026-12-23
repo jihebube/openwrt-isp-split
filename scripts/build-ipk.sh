@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 构建 opkg 可安装的 .ipk
 #
 # 产物容器与 OpenWrt 23.05/24.10 官方一致：外层 gzip 包一个 tar，成员为

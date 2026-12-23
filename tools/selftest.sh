@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 离线自检：不需要路由器、不需要联网。
 #   1. 数据管线：互斥化后任意两个集合不得有交集
 #   2. 规则注入：顺序正确、重复执行幂等

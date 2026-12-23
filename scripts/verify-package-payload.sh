@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 产物 payload 断言：容器嗅探 + 双向期望面 + 两条构建路径恒等。
 #
 # 用法：

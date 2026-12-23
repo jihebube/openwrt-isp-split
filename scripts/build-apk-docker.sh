@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 在 Docker 里跑 SDK 构建 —— 给 Mac / Windows / 没有 Linux 环境的人
 #
 # 用法：

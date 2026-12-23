@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # nft-selftest.sh —— 在任意 Linux（Debian / OpenWrt / 容器）上实测 isp-split 的 nft 数据加载
 #
 # 只做一件事：把 1.3 万条运营商 CIDR 真正灌进一张**独立临时表**，

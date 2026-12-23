@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 生成标准 opkg / apk 双格式 feed（供独立分支 feed 发布）
 #
 # 输入：包产物目录里的 *.ipk 与 *.apk（Release 的 6 个包：ipk×4 + apk×2）

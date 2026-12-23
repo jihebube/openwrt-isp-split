@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # tests/audit-fix.sh —— 三轮审计修复的回归断言（离线，不需要路由器）
 #
 # 覆盖：

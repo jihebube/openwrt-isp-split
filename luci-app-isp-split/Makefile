@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-isp-split

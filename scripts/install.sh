@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 通用安装脚本 —— 适用于任何 OpenWrt，尤其是 25.12+ 的 apk 系固件
 #
 # 为什么需要它：

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 生成可直接分发的产物
 #
 #   dist/isp-split-<ver>.tar.gz      源码 + 安装脚本（所有版本通用，含 25.12/apk）

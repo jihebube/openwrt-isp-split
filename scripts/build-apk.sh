@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 用 OpenWrt SDK 编译本项目的包
 #
 #   25.12+ 的 SDK 产出 .apk；24.10 及以下的 SDK 产出 .ipk

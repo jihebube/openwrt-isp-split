@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 'use strict';
 /*
  * tests/wizard-token.js —— wizard.js 的两类前端回归（离线，node 即可）

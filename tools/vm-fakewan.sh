@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # vm-fakewan.sh —— 在 OpenWrt 测试 VM 里伪造两条上游线路，供 mwan3 + isp-split 测试
 #
 # 为什么用 dummy 而不是加虚拟网卡：

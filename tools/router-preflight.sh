@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 真机部署前的只读预检
 #
 # 逐项确认路由器是否满足 isp-split 的运行前提。

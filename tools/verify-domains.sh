@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 多域名 / 多节点 / 多运营商 端到端验证
 #
 # 不变量（按 wire / rules-splice 现行语义重写，F-24 / F-25）：

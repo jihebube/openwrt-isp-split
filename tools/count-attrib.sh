@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # count-attrib.sh —— 兜底计数器"增量归因"只读工具（BUG-21 收尾 / FIX23）
 #
 # 解决的问题：生产上"DNS 轮"期间 isp_fallback 计数器会涨，但涨出来的包

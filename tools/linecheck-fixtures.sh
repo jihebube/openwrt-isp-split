@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 线路体检 STUN fixture 生成器（离线、无网络、无 Python）
 #
 # 用法：sh tools/linecheck-fixtures.sh [输出目录]

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 把主源码同步进 feed/op-packages 打包壳（kiddin9/op-packages 每12h抓此目录）
 # 发版流程必跑：版本字符串/任何 files/ 或 luci 代码变更后执行，否则 Kwrt 源滞后。
 set -e

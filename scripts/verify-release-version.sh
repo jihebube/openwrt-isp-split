@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # tag ↔ 版本号一致性断言（F-21）
 #
 # 为什么需要：CI 由 `push tag v*` 触发，但产物里的版本号只来自 PKG_VERSION。

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # 在线一键安装 —— 不依赖仓库已解包，从 GitHub Release 拉源码包再走 install.sh
 #
 # 用法（root）：

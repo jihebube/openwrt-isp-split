@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 /*
  * XSS 回归渲染断言（AUDIT-SECURITY-v2 §A-15）
  *
