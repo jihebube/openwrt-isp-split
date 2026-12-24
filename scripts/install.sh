@@ -240,9 +240,11 @@ for arg in "$@"; do
 	esac
 done
 
-say "安装完成。建议顺序："
-echo "  1) isp-split plan      只读预演"
-echo "  2) isp-split check     nft 干跑校验"
-echo "  3) isp-split selftest  独立表实弹加载"
-echo "  4) isp-split sync      正式生效"
-echo "  5) isp-split verify    核对规则渲染"
+say "安装完成。"
+echo "  方式 A（推荐）：登录路由器网页 -> 网络 → 运营商分流，点击「开始首次引导」"
+echo "  方式 B（命令行）："
+echo "    1) isp-split doctor       环境自检（只读）"
+echo "    2) isp-split bootstrap    净机预演 mwan3 骨架（确认后加 --apply）"
+echo "    3) isp-split init         绑定运营商策略到宽带接口"
+echo "    4) isp-split sync         下载 IP 库并写入规则生效"
+echo "    5) isp-split status       查看分流状态与命中计数"

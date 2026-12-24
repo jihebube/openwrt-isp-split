@@ -5219,27 +5219,31 @@ fi
 #      · cernet 过滤条件按 src 判（ISP_TABLE 里集合名可改，src 不可改）
 #      · #isp-fallback 只应出现 1 次：它现在由 paintOps 建在运营商网格里，
 #        若又回到独立大卡，两处会同时存在（第一处渲染成功、第二处空转）
-_ov_fb=$(grep -c "id': 'isp-fallback'" "$OV")
+_ov_fb=$(grep -c "isFallback: true" "$OV")
 if grep -q "r.src === 'cernet'" "$OV" &&
-   grep -q "isp-card-fb" "$OV" &&
-   grep -q "net:" "$OV" &&
+   grep -q "r.src === 'othernet'" "$OV" &&
+   grep -q "_('兜底流量')" "$OV" &&
+   ! grep -q '教育网' "$OV" &&
    [ "$_ov_fb" -eq 1 ]; then
-	ok "24.4 cernet 在状态页被过滤（后端数据行保留），兜底卡并入运营商网格（#isp-fallback ×1）"
+	ok "24.4 cernet/othernet 统一显示为兜底流量（兜底节点 ×1，界面零「教育网」）"
 else
-	ng "24.4 cernet 过滤或兜底卡合并缺失（#isp-fallback 出现 $_ov_fb 次）"
+	ng "24.4 兜底流量收敛缺失（isFallback 出现 $_ov_fb 次）"
 fi
 
 # 24.5 卡头 44px 左置：两个页面同一个 HEAD_ICO，CSS 里图标位是 44×44 的固定盒
 #      （左置 = .isp-card-head 不再 space-between；图标盒 flex: 0 0 44px）
 _css=$LUCI_R/isp-split/isp-split.css
-if grep -q 'HEAD_ICO = 44' "$OV" && grep -q 'HEAD_ICO = 44' "$LC" &&
-   grep -q 'flex: 0 0 44px' "$_css" &&
-   grep -q '^\.lc-head-ico' "$_css" &&
-   awk '/^\.isp-card-head /,/^}/' "$_css" | grep -q 'justify-content: flex-start' &&
-   ! awk '/^\.isp-card-head /,/^}/' "$_css" | grep -q 'space-between'; then
-	ok "24.5 卡头 44px 左置（isp-card-head / lc-head-ico，logo 与 glyph 同尺寸）"
+_wz_cfg=$LUCI_R/view/isp-split/wizard.js
+_cfg_js=$LUCI_R/view/isp-split/config.js
+if grep -q 'isp-logo-box has-logo' "$OV" && grep -q 'isp-logo-box has-logo' "$_wz_cfg" &&
+   grep -q 'isp-logo-box has-logo' "$_cfg_js" &&
+   grep -q 'HEAD_ICO = 44' "$LC" &&
+   awk '/^\.isp-logo-box /,/^}/' "$_css" | grep -q 'flex: 0 0 34px' &&
+   awk '/^\.isp-logo-box\.has-logo /,/^}/' "$_css" | grep -q 'background:' &&
+   grep -q '^\.lc-head-ico' "$_css"; then
+	ok "24.5 logo 盒：三个页面统一 isp-logo-box.has-logo（34px 固定盒 + 白底徽标），体检页 44px 头图保留"
 else
-	ng "24.5 卡头左置 44px 未落实"
+	ng "24.5 logo 盒样式或三页引用不一致"
 fi
 
 # 24.6 打包面跟着改：4 个 Makefile 的 install 规则装 *.png（留 *.svg 会装出空目录），
@@ -7894,10 +7898,10 @@ W35_OV=$LUCI_R/view/isp-split/overview.js
 W35_ACL=$ROOT/luci-app-isp-split/root/usr/share/rpcd/acl.d/luci-app-isp-split.json
 W35_MENU=$ROOT/luci-app-isp-split/root/usr/share/luci/menu.d/luci-app-isp-split.json
 
-# ---- 34.1 页面/菜单：四步都在，菜单节点是「引导」且排在状态页之前 ----
+# ---- 34.1 页面/菜单：3步极简向导齐 + 状态页默认(order 0)、引导入口(order 2) ----
 _w35_bad=""
 [ -s "$W35_JS" ] || _w35_bad="$_w35_bad 缺wizard.js"
-for _w35_s in '环境自检' '体检' '绑定骨架' '生效'; do
+for _w35_s in '环境检查' '认领你的宽带' '一键启用'; do
 	grep -Fq "title: '$_w35_s'" "$W35_JS" || _w35_bad="$_w35_bad 缺步骤[$_w35_s]"
 done
 grep -Fq '"admin/network/isp-split/wizard"' "$W35_MENU" || _w35_bad="$_w35_bad 无菜单节点"
@@ -7905,12 +7909,12 @@ grep -Fq '"title": "引导"' "$W35_MENU" || _w35_bad="$_w35_bad 菜单标题不�
 _w35_w=$(grep -n '"admin/network/isp-split/wizard"' "$W35_MENU" | cut -d: -f1)
 _w35_o=$(grep -n '"admin/network/isp-split/overview"' "$W35_MENU" | cut -d: -f1)
 if [ -n "$_w35_w" ] && [ -n "$_w35_o" ]; then
-	[ "$_w35_w" -lt "$_w35_o" ] || _w35_bad="$_w35_bad 引导节点不在状态页之前(order)"
+	[ "$_w35_o" -lt "$_w35_w" ] || _w35_bad="$_w35_bad 状态页不在引导节点之前(order 0)"
 else
 	_w35_bad="$_w35_bad 节点行号取不到"
 fi
 if [ -z "$_w35_bad" ]; then
-	ok "34.1 wizard.js 四步齐 + 菜单节点「引导」(order 0，先于状态页)"
+	ok "34.1 wizard.js 三步齐 + 菜单状态页默认(order 0)、引导入口(order 2)"
 else
 	ng "34.1 向导页面/菜单缺项:$_w35_bad"
 fi
@@ -7945,64 +7949,71 @@ else
 	ng "34.3 ACL 白名单异常:$_w35_bad"
 fi
 
-# ---- 34.4 向导只能经 WIZ 表调 CLI：唯一 fs.exec + 11 条白名单 argv ----
+# ---- 34.4 向导只能经 WIZ 表调 CLI：唯一 fs.exec + 白名单 argv ----
 _w35_bad=""
 [ "$(grep -c 'fs\.exec(' "$W35_JS")" = "1" ] || _w35_bad="$_w35_bad fs.exec 不止一处"
 for _w35_v in "doctor: [ 'doctor', '--json' ]" \
-	"bootstrap_dry: [ 'bootstrap' ]" \
+	"conf_get: [ 'conf', 'get' ]" \
+	"policy_check: [ 'policy-check', '--json' ]" \
+	"init: [ 'init' ]" \
 	"bootstrap_apply: [ 'bootstrap', '--apply' ]" \
 	"rollback_list: [ 'bootstrap', '--rollback' ]" \
 	"rollback_yes: [ 'bootstrap', '--rollback', '--yes' ]" \
 	"plan: [ 'plan' ]" \
 	"wire: [ 'wire' ]" \
 	"apply: [ 'apply' ]" \
-	"sync: [ 'sync' ]" \
-	"WIZ.linecheck_bg = [ 'linecheck', '--background' ]"; do
+	"sync: [ 'sync' ]"; do
 	grep -Fq "$_w35_v" "$W35_JS" || _w35_bad="$_w35_bad 缺[$_w35_v]"
 done
 for _w35_x in uninstall 'conf set' '--assume-yes' 'stage'; do
 	grep -Fq -- "$_w35_x" "$W35_JS" && _w35_bad="$_w35_bad 白名单外子命令[$_w35_x]"
 done
+# --bind 参数必须逐个过字符白名单（策略名/接口名不许带空格或 shell 元字符）
+grep -Fq "/^[A-Za-z0-9_-]+$/.test(pol)" "$W35_JS" &&
+	grep -Fq "/^[A-Za-z0-9_-]+$/.test(ifc)" "$W35_JS" ||
+	_w35_bad="$_w35_bad --bind 参数未过白名单"
 if [ -z "$_w35_bad" ]; then
-	ok "34.4 向导白名单：全文件唯一 fs.exec 走 WIZ 表（doctor/linecheck/bootstrap/plan/wire/apply/sync/rollback）"
+	ok "34.4 向导白名单：全文件唯一 fs.exec 走 WIZ 表（doctor/conf get/policy-check/init/bootstrap/plan/wire/apply/sync/rollback，--bind 参数过字符白名单）"
 else
 	ng "34.4 白名单异常:$_w35_bad"
 fi
 
-# ---- 34.5 危险动作二次确认：文案列出写入/重载内容 + sync 勾选 ----
+# ---- 34.5 危险动作二次确认：补齐骨架 / 写宽带分配 / 本地启用 / 下载启用 / 撤销 ----
 _w35_bad=""
-for _w35_t in '确认写入 mwan3 骨架' '将写入 mwan3 配置' 'reload mwan3' '1-3 秒' \
-	'我知道会短暂断流 1-3 秒' '确认撤销本次引导' '确认整链同步' '确认重写规则并生效' \
-	'「上一步」只改界面'; do
+for _w35_t in '确认补齐 mwan3 骨架？' '仅新增缺失项，不覆盖已有手动配置，也不会重载 mwan3。' \
+	'确认保存宽带分配？' '将把以下运营商宽带分配写入 mwan3：' \
+	'确认应用本地数据？' '将写入规则并重载 mwan3（短暂断流 1–3 秒）。' \
+	'确认一键下载并启用？' '将依次下载最新 IP 库、写入规则并重载 mwan3（短暂断流 1–3 秒）。' \
+	'确认撤销引导骨架？' '将删除以下引导创建的 mwan3 段（手动配置不受影响）：'; do
 	grep -Fq "$_w35_t" "$W35_JS" || _w35_bad="$_w35_bad 缺[$_w35_t]"
 done
-grep -Fq "'disabled': ''" "$W35_JS" && grep -Fq 'syncBtn.disabled = !ev.target.checked' "$W35_JS" ||
+grep -Fq "'disabled': ''" "$W35_JS" && grep -Fq 'syncBtn.disabled = !ack.checked' "$W35_JS" ||
 	_w35_bad="$_w35_bad sync 未勾选即可点"
 if [ -z "$_w35_bad" ]; then
-	ok "34.5 确认点：bootstrap --apply / wire+apply / sync（含断流勾选）/ rollback 均有二次确认文案"
+	ok "34.5 确认点：补齐骨架 / 写入宽带分配 / 本地启用 / 下载并启用（含断流勾选）/ 撤销骨架 均有二次确认文案"
 else
 	ng "34.5 确认点缺项:$_w35_bad"
 fi
 
-# ---- 34.6 状态机：4 步 + done/done_at + 硬门 + 半截写入降级 ----
+# ---- 34.6 状态机：3 步 + done/done_at + 硬门 + 半截写入降级 ----
 _w35_bad=""
 grep -Fq "var STATE_FILE = '/etc/isp-split/state/wizard.json';" "$W35_JS" ||
 	_w35_bad="$_w35_bad 状态路径"
 grep -Fq '/etc/isp-split/state/wizard.json' "$W35_ACL" || _w35_bad="$_w35_bad ACL 路径不一致"
-[ "$(grep -c "key: '" "$W35_JS")" = "4" ] || _w35_bad="$_w35_bad 步骤数非4"
+[ "$(grep -c "key: '" "$W35_JS")" = "3" ] || _w35_bad="$_w35_bad 步骤数非3"
 grep -Fq 'this.state.done = 1;' "$W35_JS" || _w35_bad="$_w35_bad 未写 done=1"
 grep -Fq 'this.state.done_at = nowSec();' "$W35_JS" || _w35_bad="$_w35_bad 未写 done_at"
 grep -Fq 'done: this.state.done ? 1 : 0' "$W35_JS" || _w35_bad="$_w35_bad 序列化缺 done"
 grep -Fq 'done_at: this.state.done_at || 0' "$W35_JS" || _w35_bad="$_w35_bad 序列化缺 done_at"
-grep -Fq 'if (st.done && !st.done_at)' "$W35_JS" || _w35_bad="$_w35_bad 半截写入未降级"
+grep -Fq 'var done = (s.done && (+s.done_at || 0)) ? 1 : 0;' "$W35_JS" || _w35_bad="$_w35_bad 半截写入未降级"
 grep -Fq 'doctorFailed: function()' "$W35_JS" || _w35_bad="$_w35_bad 无 fail 判定"
 grep -Fq "checks[i].status === 'fail'" "$W35_JS" || _w35_bad="$_w35_bad fail 判定字段"
 grep -Fq 'if (!this.canProceed())' "$W35_JS" || _w35_bad="$_w35_bad 无硬门"
 grep -Fq 'goStep(this.state.step + 1)' "$W35_JS" || _w35_bad="$_w35_bad 前进转移"
 grep -Fq 'goStep(self.state.step - 1)' "$W35_JS" || _w35_bad="$_w35_bad 后退转移"
-grep -Fq 'intIn(n, 0, STEPS.length - 1, 0)' "$W35_JS" || _w35_bad="$_w35_bad 步号越界收敛"
+grep -Fq 'Math.max(0, Math.min(STEPS.length - 1, n))' "$W35_JS" || _w35_bad="$_w35_bad 步号越界收敛"
 if [ -z "$_w35_bad" ]; then
-	ok "34.6 状态机：4 步转移表 + done=1/done_at 落盘 + fail 硬门 + 半截写入降级"
+	ok "34.6 状态机：3 步转移表 + done=1/done_at 落盘 + fail 硬门 + 半截写入降级"
 else
 	ng "34.6 状态机缺项:$_w35_bad"
 fi
@@ -8012,17 +8023,17 @@ _w35_bad=""
 grep -Fq 'DOCTOR_TTL_MS = 600 * 1000' "$W35_OV" || _w35_bad="$_w35_bad 无10分钟TTL"
 grep -Fq 'isp-split.doctor.v1' "$W35_OV" || _w35_bad="$_w35_bad 无localStorage缓存键"
 [ "$(grep -c "'doctor', '--json'" "$W35_OV")" = "1" ] || _w35_bad="$_w35_bad doctor 调用不止一处"
-grep -Fq '这条横幅在有 fail 项时不能关闭' "$W35_OV" || _w35_bad="$_w35_bad fail 不可关文案"
+grep -Fq "_(' 项环境冲突')" "$W35_OV" || _w35_bad="$_w35_bad fail 横幅文案"
 grep -Fq 'isp-banner-close' "$W35_OV" && _w35_bad="$_w35_bad 出现了关闭按钮"
 grep -Fq "detail.setAttribute('hidden', '')" "$W35_OV" || _w35_bad="$_w35_bad warn 折叠"
 grep -Fq "_('查看建议')" "$W35_OV" || _w35_bad="$_w35_bad 折叠按钮"
 grep -Fq "环境体检正常（" "$W35_OV" || _w35_bad="$_w35_bad 全绿一行"
 _w35_d=$(grep -n "id': 'isp-doctor'" "$W35_OV" | cut -d: -f1)
-_w35_c=$(grep -n "id': 'isp-cards'" "$W35_OV" | cut -d: -f1)
+_w35_c=$(grep -n "id': 'isp-kpis'" "$W35_OV" | cut -d: -f1)
 if [ -n "$_w35_d" ] && [ -n "$_w35_c" ]; then
 	[ "$_w35_d" -lt "$_w35_c" ] || _w35_bad="$_w35_bad 横幅不在页面顶部"
 else
-	_w35_bad="$_w35_bad 横幅/卡片位置取不到"
+	_w35_bad="$_w35_bad 横幅/KPI 位置取不到"
 fi
 if [ -z "$_w35_bad" ]; then
 	ok "34.7 overview 横幅：顶部 + 10 分钟缓存(内存/localStorage) + fail 不可关 + warn 折叠 + 全绿一行"
