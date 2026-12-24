@@ -144,9 +144,9 @@ sh /tmp/isp/isp-split-*/scripts/install.sh --all
 <!-- lc:end -->
 3. **一键启用**：首次启动且本地还没有 IP 库时，勾选确认后点 **「立即下载并启用」**（下载数据、写入规则并重载 mwan3，短暂断流 1–3 秒）；已有数据时可用「仅应用本地数据」先预演再启用。
 
-| 环境自检 | 写入骨架前确认 |
+| 第 1 步：环境检查 | 第 2 步：认领你的宽带 |
 |---|---|
-| ![向导-环境自检](docs/images/wizard-step0.png) | ![向导-写骨架确认](docs/images/wizard-step2-confirm.png) |
+| ![向导-环境检查](docs/images/wizard-step0.png) | ![向导-认领你的宽带](docs/images/wizard-step2-confirm.png) |
 
 ### 方式 B：命令行快速开始
 
