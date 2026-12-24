@@ -303,9 +303,11 @@ LINE_CHECK_ENABLE=0  # 完全停用线路体检探测
 
 ---
 
-## 十、反馈与致谢
+## 十、交流群与反馈
 
-* **交流与反馈**：QQ 群 `850358416`（使用交流）；Bug 与平台适配请提 [GitHub Issue](https://github.com/jihebube/openwrt-isp-split/issues)，并尽量附上 `sh tools/router-preflight.sh` 输出、`nft --version` 与内存大小。
+**QQ 群：`850358416`** —— 使用问题 / 经验交流欢迎进群。
+
+* **Bug 与平台适配**：请提 [GitHub Issue](https://github.com/jihebube/openwrt-isp-split/issues)，并尽量附上 `sh tools/router-preflight.sh` 输出、`nft --version` 与内存大小。
 * **PR 规范**：shell 请保持 busybox ash 兼容（避免 bash 专属语法），改动后跑 `sh tools/selftest.sh`。
 
 | 项目 | 作用 |
