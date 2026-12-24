@@ -1,0 +1,70 @@
+Package: isp-split
+Version: 0.7.0-1
+Depends: nftables, curl, socat
+Source: https://github.com/jihebube/openwrt-isp-split
+SourceName: isp-split
+License: LicenseRef-MITNC-1.0
+Section: net
+Architecture: all
+Installed-Size: 624
+Filename: ipk/isp-split_0.7.0-1_all.ipk
+Size: 193581
+SHA256sum: 97c4fbc32fa48b94d15a0f191875e0e79259f53c8dea80e56cd70d552bdb2752
+Description: ISP-aware policy routing for mwan3 (nftables native)
+
+Package: isp-split
+Version: 0.7.0-r1
+Depends: libc, nftables, curl, socat
+Source: feeds/base/isp-split
+SourceName: isp-split
+License: LicenseRef-MITNC-1.0
+LicenseFiles: LICENSE
+Section: net
+SourceDateEpoch: 1760891865
+Maintainer: jihebube <jihebube@users.noreply.github.com>
+Architecture: all
+Installed-Size: 583680
+Filename: ipk/isp-split_0.7.0-r1_all.ipk
+Size: 194256
+SHA256sum: 4c9969a809d2ad29f4902a44f5c61713fcd6858dd56d912029a2665c43fb9f56
+Description:  Route traffic by the ISP that owns the destination address.
+ Builds mutually exclusive nftables sets from daily-updated
+ Chinese ISP CIDR data and wires them into mwan3-nft rules.
+ 
+ REQUIRES the nftables port of mwan3 (>= 3.6.0):
+ - Kwrt:  apk add mwan3-nft        (软件源里自带)
+ - 上游:  用 https://github.com/dl12345/mwan3 替换官方 feed 的
+ iptables 版 mwan3 (2.12.5)，或从 Release 下载
+
+Package: luci-app-isp-split
+Version: 0.7.0-1
+Depends: isp-split, luci-base
+Source: https://github.com/jihebube/openwrt-isp-split
+SourceName: luci-app-isp-split
+License: LicenseRef-MITNC-1.0
+Section: luci
+Architecture: all
+Installed-Size: 252
+Filename: ipk/luci-app-isp-split_0.7.0-1_all.ipk
+Size: 70509
+SHA256sum: 00ea015e9fca16828b9c709282e2a9ff397414b9b801c8f7d53f88973026f123
+Description: LuCI page for isp-split
+
+Package: luci-app-isp-split
+Version: 0.7.0-r1
+Depends: libc, isp-split, luci-base
+Source: feeds/base/luci-app-isp-split
+SourceName: luci-app-isp-split
+License: LicenseRef-MITNC-1.0
+LicenseFiles: LICENSE
+Section: luci
+SourceDateEpoch: 1760891865
+Architecture: all
+Installed-Size: 194560
+Filename: ipk/luci-app-isp-split_0.7.0-r1_all.ipk
+Size: 72144
+SHA256sum: 7e07b968d36c6e39b7eed1229c84eb3ff910382cee133b2113aab696df0d8811
+Description:  LuCI page for isp-split: shows per-ISP element counts and hit
+ counters, and offers one-click sync, data refresh, and config
+ editing (wire/apply/dns).
+
