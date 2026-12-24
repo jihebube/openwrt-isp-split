@@ -271,26 +271,42 @@ jobs:
           # 安装姿势都写在下面手写 body 里），自动 notes 只会把提交标题堆上去。
           generate_release_notes: false
           body: |
-            ## v0.6.0-ai 固本更新（AI 审计流水线版）
+            ## v0.7.0 焕新更新（OpenClash 风格语义化界面重构）
 
-            **状态声明：更新放缓。** 个人时间有限，v0.5.0 刚上生产还在观察期，待完善的事项需要整块时间认真做，而不是挤牙膏式的小补丁。本版本是轻量标记：**带一个顺手修掉的真问题（doctor 每日假警），同时把项目状态和未来计划说清楚。所有已有功能不受影响，照常可用。**
+            **一次界面/文档整体重做：分流内核、mwan3-nft 接线、数据管线、线路体检逻辑一行没动，升级只换「脸」和顺手修掉三个向导侧的真问题。**
 
-            ### 修复：doctor C1 的每日假警（DNS_FRAGMENT_STALE）
+            ### 界面：语义化，告别内部策略名
 
-            旧判据拿"分线片段文件的修改时间"和"运营商数据的时间戳"比较——但分线片段的内容只依赖 DOMAIN_SPLIT/DNS_TABLE 配置，和运营商数据**无关**。后果：每天 04:17 数据自动更新后，doctor 必报一次"片段比数据旧"的假警，误导你去跑 `isp-split dns`（dnsmasq 白白重启一次，零收益）。
+            - 状态页、配置页、引导页的主显示不再是 `wan_only` / `wanb_only`：自动映射为 **「电信宽带」「联通宽带」「移动宽带」**（悬停卡片才看得到底层策略 ID）。
+            - 非三大运营商 / 未归属流量统一显示为 **「兜底流量」**，界面零「教育网」字样（后端 `cernet` 数据行保留，只是 UI 归到兜底并参与占比统计）。
+            - 状态页重做：顶部实时状态胶囊 + 4 格 KPI（今日分流流量 / 精准命中率 / 在线宽带 / IP 库状态）+ 动态 SVG 流量走向拓扑图（左：访问目标归属 → 右：mwan3 宽带出口）+ 折叠排障日志；兜底占比 >30% 时给「查看补段建议」入口。
+            - 快速引导从 4 步精简为 **3 步**：环境检查 → **认领你的宽带**（直接下拉选「哪条宽带是电信/联通/移动」，写入 mwan3 只补缺失项）→ 一键启用（默认推荐 `sync`，须勾选「我知道会短暂断流 1–3 秒」才能点）。
+            - 配置页从 6 大块平铺改为 **3 个标签页**（常用设置 / 域名与补段 / 数据源与更多）+ 粘性保存栏 + 未保存圆点；保存从串行 9–12 次 CLI 调用改为 **1 次 `conf set-batch` 原子写入**。
+            - 菜单默认入口回到「状态」（`order: 0`），移除 `uci.mwan3` 硬依赖。
+            - 样式主区零 `!important`、零 `:has()`（改用显式 `.has-logo` 类），`/* lc:begin */`..`/* lc:end */` 剥离边界完整保留，剥离版（`FEATURE_LINECHECK=0`）仍零残留。
+            - `README.md` 面向零基础重写（590 → 331 行）：LuCI 引导优先、命令行后置、折叠次要装法；保留 MITNC-1.0 与第三方数据源许可红线。
 
-            修复：分线片段头部现在记录**配置输入的 hash**，doctor 改为对输入比对——只有 DOMAIN_SPLIT/DNS_TABLE 真的改过且片段没重写时才报警。每天假警彻底消失。
+            ### 后端最小增强
 
-            ### 未来更新计划（按这个方向走，顺序即优先级）
+            - `isp-split conf set-batch <k> <v> [<k> <v> ...]`：`_op_lock_acquire` 锁保护 + 同目录临时文件全量校验 + 保持权限位原子 `mv -f`，任一校验失败正式配置零改动。
+            - `isp-split conf get` 新增一行 `ifaces`（mwan3 enabled=1 且 family=ipv4 的接口列表，向后兼容）。
 
-            1. **应用识别**——iKuai 有应用层 DPI 特征库（认得出"这是微信/这是游戏"然后按应用分流），本插件只做运营商 IP 段归属，**按应用分流是真实差距**。轻量替代路线（TLS SNI 域名分流）在评估中。差距的根因：应用特征库需要持续维护，单人开源项目养不起完整 DPI 库，这条说实话。
-            2. **运营商测速分流**——probe 已有雏形（分线实测出口速度），下一步把实测结果反馈进策略选择，让"哪条线快走哪条"从手动变成自动。
-            3. **mihomo 兼容**——与 OpenClash/mihomo 的命名代理联动路径。
-            4. **IPv6 支持**——当前明确未覆盖，先披露后实现。
+            ### 修复（向导侧三处）
 
-            ### 更新放缓原因
+            - `init --bind` 调用并入统一 `WIZ` 白名单表：向导全文件只剩一个 `fs.exec` 入口，策略名/接口名逐个过 `^[A-Za-z0-9_-]+$` 字符白名单。
+            - `wizard.json` 半截写入（`done=1` 但没有 `done_at`）按未完成降级，刷新后不再误显示「配置完成」。
+            - 配置页「可选探测与隐私」卡补回完整隐私说明：关闭归属地只停止归属地查询；出口 IP 回显、STUN 与延迟探测仍会发出（与实现一致）。
 
-            上面说了一半，另一半：0.5.0 的 PCDN 补段机制（IP_SPLIT + suggest）刚上生产，还在观察期；这些机制在真实环境的表现会决定下一步的优先级。**已有功能全部可用**，Kwrt 源、GitHub Release、feed 分支照常。
+            ### 变更规模与自检
+
+            - 20 个文件，`+5,485 / −8,860` 行（净删约 3,375 行冗余代码）：README 590→331、overview.js 1089→670、wizard.js 1445→728、config.js 1254→528、isp-split.css 1870→1752；`feed/op-packages/` 镜像逐字节同步。
+            - 本地自检：`node --check` 4 个 JS、`sh -n` 脚本、`tests/wizard-token.js` 8/8、`tools/selftest.sh` 375 通过 / 7 失败 / 10 跳过——7 项失败全是非 root 环境的预期失败（2 项 uid=0 的 dnsmasq conf-dir 用例 + 4 项 dnsmasq 自检用例 + 1 项同类），与 v0.6.0 基线逐项一致；strip-linecheck 剥离构建零残留。
+
+            ### 遗留与后续
+
+            - 真机待验收：在 OpenWrt 25.12 + `mwan3-nft` 上走一遍新 3 步引导、直接绑线、`conf set-batch` 原子保存、深浅主题与手机端。
+            - `docs/images/` 仍是旧界面截图，下次更新补拍；`tools/selftest.sh` 若在 root VM 上复跑应回到 380+ 全绿（本次未起 VM）。
+            - 路线图不变：应用识别（SNI 域名替代）→ 运营商测速分流 → mihomo 兼容 → IPv6。
 
             ### 交流群
 
@@ -303,7 +319,7 @@ jobs:
             ```sh
             wget -O /tmp/isp.tgz <本页 isp-split-*.tar.gz 的地址>
             mkdir -p /tmp/isp && tar -xzf /tmp/isp.tgz -C /tmp/isp
-            sh /tmp/isp/isp-split-0.6.0/scripts/install.sh --all
+            sh /tmp/isp/isp-split-0.7.0/scripts/install.sh --all
             ```
 
             （busybox tar 不支持 --strip-components，进目录跑即可。）
@@ -313,6 +329,7 @@ jobs:
             ```sh
             apk add --no-network --allow-untrusted ./isp-split-*.apk ./luci-app-isp-split-*.apk
             ```
+
   # 收录路线图第一步：把本次 Release 的 6 个包做成标准 opkg/apk feed，
   # 推到独立分支 feed（快照语义：每次只保留本次发布的包）。
   # 不在 release job 里做：release 只负责发资产，feed 失败不应影响 Release 本身。
